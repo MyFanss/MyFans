@@ -422,6 +422,21 @@ mod test {
     }
 
     #[test]
+    fn test_burn_reduces_only_sender_balance_and_total_supply() {
+        let (env, client, _admin) = setup_initialized();
+        let from = Address::generate(&env);
+        let other = Address::generate(&env);
+        client.mint(&from, &100);
+        client.mint(&other, &50);
+
+        client.burn(&from, &40);
+
+        assert_eq!(client.balance(&from), 60);
+        assert_eq!(client.balance(&other), 50);
+        assert_eq!(client.total_supply(), 110);
+    }
+
+    #[test]
     fn test_mint_burn_transfer_happy_path() {
         let env = Env::default();
         let (client, _admin) = setup(&env);
