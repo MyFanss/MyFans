@@ -17,7 +17,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 const BASE = process.env.API_BASE_URL ?? 'http://localhost:3000';
 const [, , command, ...args] = process.argv;
 
-async function post(path: string, body: unknown): Promise<void> {
+export async function post(path: string, body: unknown): Promise<void> {
   const res = await fetch(`${BASE}/v1${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -119,7 +119,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err: unknown) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
+}
