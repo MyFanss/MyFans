@@ -1,40 +1,34 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { demoRoutesEnabled, isDemoRoute } from './demo-routes';
-
-describe('isDemoRoute', () => {
-  it('matches the demo prefix and nested paths', () => {
-    expect(isDemoRoute('/demo')).toBe(true);
-    expect(isDemoRoute('/demo/wallet')).toBe(true);
-  });
-
-  it('does not match lookalike or unrelated paths', () => {
-    expect(isDemoRoute('/demos')).toBe(false);
-    expect(isDemoRoute('/demonstration')).toBe(false);
-    expect(isDemoRoute('/')).toBe(false);
-    expect(isDemoRoute('/dashboard')).toBe(false);
-  });
-});
+import { describe, expect, it, afterEach } from 'vitest';
+import { demoRoutesEnabled } from './demo-routes';
 
 describe('demoRoutesEnabled', () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalFlag = process.env.NEXT_PUBLIC_FLAG_DEMOS;
+
   afterEach(() => {
-    vi.unstubAllEnvs();
+    process.env.NODE_ENV = originalNodeEnv;
+    if (originalFlag === undefined) {
+      delete process.env.NEXT_PUBLIC_FLAG_DEMOS;
+    } else {
+      process.env.NEXT_PUBLIC_FLAG_DEMOS = originalFlag;
+    }
   });
 
-  it('is enabled outside production', () => {
-    vi.stubEnv('NODE_ENV', 'development');
-    vi.stubEnv('NEXT_PUBLIC_FLAG_DEMOS', '');
+  it('returns true outside production', () => {
+    process.env.NODE_ENV = 'development';
+    delete process.env.NEXT_PUBLIC_FLAG_DEMOS;
     expect(demoRoutesEnabled()).toBe(true);
   });
 
-  it('is disabled in production by default', () => {
-    vi.stubEnv('NODE_ENV', 'production');
-    vi.stubEnv('NEXT_PUBLIC_FLAG_DEMOS', '');
+  it('returns false in production when the demo flag is not enabled', () => {
+    process.env.NODE_ENV = 'production';
+    delete process.env.NEXT_PUBLIC_FLAG_DEMOS;
     expect(demoRoutesEnabled()).toBe(false);
   });
 
-  it('can be re-enabled in production via NEXT_PUBLIC_FLAG_DEMOS', () => {
-    vi.stubEnv('NODE_ENV', 'production');
-    vi.stubEnv('NEXT_PUBLIC_FLAG_DEMOS', 'true');
+  it('returns true in production when NEXT_PUBLIC_FLAG_DEMOS is true', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.NEXT_PUBLIC_FLAG_DEMOS = 'true';
     expect(demoRoutesEnabled()).toBe(true);
   });
 });

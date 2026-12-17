@@ -4,11 +4,14 @@
  * Issue #2008: handleConnect must derive the redirect destination from the
  * UserContext user that refreshUser() already fetched, not from a second,
  * unguarded /users/me request.
+ *
+ * Issue #2292: isSafeReturnUrl must only accept same-origin relative paths
+ * (starting with a single "/") and reject protocol-relative or absolute URLs.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import SignInPage from './page';
+import SignInPage, { isSafeReturnUrl } from './page';
 
 vi.mock('@/lib/auth-storage', () => ({
   setAuthToken: vi.fn(),
@@ -34,6 +37,24 @@ function jsonResponse(body: unknown, init: ResponseInit = {}) {
     ...init,
   });
 }
+
+describe('isSafeReturnUrl', () => {
+  it('accepts same-origin relative paths', () => {
+    expect(isSafeReturnUrl('/settings')).toBe(true);
+    expect(isSafeReturnUrl('/dashboard/creator')).toBe(true);
+  });
+
+  it('rejects protocol-relative and absolute URLs', () => {
+    expect(isSafeReturnUrl('//evil.com')).toBe(false);
+    expect(isSafeReturnUrl('https://evil.com')).toBe(false);
+    expect(isSafeReturnUrl('http://evil.com/path')).toBe(false);
+  });
+
+  it('rejects empty or non-path values', () => {
+    expect(isSafeReturnUrl('')).toBe(false);
+    expect(isSafeReturnUrl('settings')).toBe(false);
+  });
+});
 
 describe('SignInPage handleConnect', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
