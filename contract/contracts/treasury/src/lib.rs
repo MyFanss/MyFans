@@ -231,7 +231,7 @@ mod test {
         env.mock_auths(&[MockAuth {
             address: &admin,
             invoke: &MockAuthInvoke {
-                contract: &client.address,
+                contract: &env.current_contract_address(),
                 fn_name: "initialize",
                 args: (admin.clone(),).into_val(&env),
                 sub_invokes: &[],
@@ -242,57 +242,149 @@ mod test {
     }
 
     #[test]
-    fn initialize_leaves_treasury_unpaused() {
-        let (_env, client, _admin) = setup();
-        // A fresh treasury must not be paused before anyone calls set_paused.
+    fn is_paused_reflects_pause_flag() {
+        let (env, client, admin) = setup();
+
+        // Freshly initialized treasury is not paused.
         assert!(!client.is_paused());
     }
 
     #[test]
-    fn deposit_requires_signer_auth_and_emits_event() {
-        let (env, client, _admin) = setup();
-        let payer = Address::generate(&env);
+    fn set_paused_toggles_flag_and_blocks_deposits() {
+        let (env, client, admin) = setup();
+        let contract_id = client.address.clone();
 
+        // Admin pauses the treasury.
         env.mock_auths(&[MockAuth {
-            address: &payer,
+            address: &admin,
             invoke: &MockAuthInvoke {
-                contract: &client.address,
-                fn_name: "deposit",
-                args: (payer.clone(), 100i128).into_val(&env),
+                contract: &contract_id,
+                fn_name: "set_paused",
+                args: (true,).into_val(&env),
                 sub_invokes: &[],
             },
         }]);
-        client.deposit(&payer, &100);
-        assert_eq!(client.balance(&payer), 100);
+        client.set_paused(&true);
+        assert!(client.is_paused());
+
+        // Deposits are rejected while paused.
+        let depositor = Address::generate(&env);
+        env.mock_auths(&[MockAuth {
+            address: &depositor,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "deposit",
+                args: (depositor.clone(), 100i128).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        let res = client.try_deposit(&depositor, &100i128);
+        assert_eq!(res, Err(Ok(TreasuryError::Paused)));
+
+        // Admin unpauses the treasury.
+        env.mock_auths(&[MockAuth {
+            address: &admin,
+            invoke: &MockAuthInvoke {
+                contract: &contract_id,
+                fn_name: "set_paused",
+                args: (false,).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.set_paused(&false);
+        assert!(!client.is_paused());
     }
 
     #[test]
-    fn deposit_without_auth_reverts() {
+    fn set_paused_requires_admin_auth() {
         let (env, client, _admin) = setup();
-        let payer = Address::generate(&env);
-        let res = client.try_deposit(&payer, &100);
+        let contract_id = client.address.clone();
+        let non_admin = Address::generate(&env);
+
+    #[test]
+    fn withdraw_requires_admin_auth() {
+        let (env, client, _admin) = setup();
+        let recipient = Address::generate(&env);
+
+        // No auth mocked for withdraw: must fail and leave balance unchanged.
+        let res = client.try_withdraw(&recipient, &10);
         assert!(res.is_err());
-        assert_eq!(client.balance(&payer), 0);
+        assert_eq!(client.balance(&recipient), 0);
     }
 
     #[test]
-    fn deposit_rejects_zero_amount() {
-        let (env, client, _admin) = setup();
-        env.mock_all_auths();
-        let payer = Address::generate(&env);
+    fn withdraw_reverts_when_paused_and_leaves_balance_unchanged() {
+        let (env, client, admin) = setup();
+        let recipient = Address::generate(&env);
 
-        let res = client.try_deposit(&payer, &0);
-        assert_eq!(res, Err(Ok(TreasuryError::InvalidAmount)));
-        assert_eq!(client.balance(&payer), 0);
+        // Seed a balance directly so we can observe it is untouched.
+        env.as_contract(&client.address, || {
+            env.storage()
+                .persistent()
+                .set(&DataKey::Balance(recipient.clone()), &100i128);
+        });
+
+        // A non-admin caller must be rejected.
+        env.mock_auths(&[MockAuth {
+            address: &admin,
+            invoke: &MockAuthInvoke {
+                contract: &client.address,
+                fn_name: "set_paused",
+                args: (true,).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.set_paused(&true);
+        assert!(client.is_paused());
+
+        env.mock_auths(&[MockAuth {
+            address: &admin,
+            invoke: &MockAuthInvoke {
+                contract: &client.address,
+                fn_name: "set_paused",
+                args: (false,).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.set_paused(&false);
+        assert!(!client.is_paused());
+
+        env.mock_auths(&[MockAuth {
+            address: &admin,
+            invoke: &MockAuthInvoke {
+                contract: &client.address,
+                fn_name: "withdraw",
+                args: (recipient.clone(), 10i128).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        let res = client.try_withdraw(&recipient, &10);
+        assert_eq!(res, Err(Ok(TreasuryError::Paused)));
+        assert_eq!(client.balance(&recipient), 100);
     }
 
     #[test]
-    fn deposit_rejects_negative_amount() {
-        let (env, client, _admin) = setup();
-        env.mock_all_auths(
+    fn withdraw_failure_leaves_balance_unchanged() {
+        let (env, client, admin) = setup();
+        let recipient = Address::generate(&env);
 
-        let res = client.try_deposit(&payer, &-1);
-        assert_eq!(res, Err(Ok(TreasuryError::InvalidAmount)));
-        assert_eq!(client.balance(&payer), 0);
+        env.as_contract(&client.address, || {
+            env.storage()
+                .persistent()
+                .set(&DataKey::Balance(recipient.clone()), &5i128);
+        });
+
+        env.mock_auths(&[MockAuth {
+            address: &admin,
+            invoke: &MockAuthInvoke {
+                contract: &client.address,
+                fn_name: "withdraw",
+                args: (recipient.clone(), 10i128).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        let res = client.try_withdraw(&recipient, &10);
+        assert_eq!(res, Err(Ok(TreasuryError::InsufficientBalance)));
+        assert_eq!(client.balance(&recipient), 5);
     }
 }

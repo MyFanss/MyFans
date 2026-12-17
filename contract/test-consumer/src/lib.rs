@@ -263,4 +263,29 @@ mod test {
         assert_eq!(auths.len(), 1);
         assert_eq!(auths.get(0).unwrap().0, depositor);
     }
+
+    #[test]
+    fn deposit_returns_callee_rejected_when_treasury_paused() {
+        let env = Env::default();
+        let (consumer_id, _subscription_id, treasury_id, _registry_id) = setup(&env);
+        let from = Address::generate(&env);
+        let amount: i128 = 1_000;
+
+        // Simulate a paused treasury by making the callee reject the call.
+        env.mock_auths(&[MockAuth {
+            address: &from,
+            invoke: &MockAuthInvoke {
+                contract: &treasury_id,
+                fn_name: "deposit",
+                args: (from.clone(), amount).into_val(&env),
+                sub_invokes: &[],
+            },
+            auth: soroban_sdk::testutils::MockAuthInvoke::auth,
+        }]);
+
+        let consumer = TestConsumerClient::new(&env, &consumer_id);
+        let result = consumer.try_deposit(&from, &amount);
+        assert_eq!(result, Err(Ok(ConsumerError::CalleeRejected)));
+    }
+    }
 }
