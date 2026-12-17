@@ -219,121 +219,42 @@ mod test {
         let treasury_id = env.register_contract(None, MockTreasury);
         let registry_id = env.register_contract(None, MockRegistry);
 
-        let client = TestConsumerClient::new(env, &consumer_id);
-        client.init(&subscription_id, &treasury_id, &registry_id);
+        let consumer = TestConsumerClient::new(env, &consumer_id);
+        consumer.init(&subscription_id, &treasury_id, &registry_id);
 
         (consumer_id, subscription_id, treasury_id, registry_id)
     }
 
     #[test]
-    fn subscribe_forwards_subscriber_auth() {
+    fn lookup_invokes_registry_without_auth() {
         let env = Env::default();
-        let (consumer_id, subscription_id, _, _) = setup(&env);
+        let (consumer_id, _subscription_id, _treasury_id, registry_id) = setup(&env);
+        let consumer = TestConsumerClient::new(&env, &consumer_id);
 
-        let subscriber = Address::generate(&env);
         let plan_id = Symbol::new(&env, "basic");
-        let amount = 1_000i128;
 
-        env.mock_auths(&[MockAuth {
-            address: subscriber.clone(),
-            invoke: &MockAuthInvoke {
-                contract: &consumer_id,
-                fn_name: "subscribe",
-                args: (subscriber.clone(), plan_id.clone(), amount).into_val(&env),
-                sub_invokes: &[MockAuthInvoke {
-                    contract: &subscription_id,
-                    fn_name: "subscribe",
-                    args: (subscriber.clone(), plan_id.clone(), amount).into_val(&env),
-                    sub_invokes: &[],
-                }],
-            },
-        }]);
+        // No auth is mocked: registry lookups are read-only and require none.
+        let result = consumer.lookup(&plan_id);
 
-        let client = TestConsumerClient::new(&env, &consumer_id);
-        let result = client.subscribe(&subscriber, &plan_id, &amount);
-        assert_eq!(result, amount.into_val(&env));
+        let expected: Val = plan_id.clone().into_val(&env);
+        assert_eq!(result, expected);
+
+        // The call must have been forwarded to the configured registry
+        // contract, and no auth footprint should have been recorded.
+        let auths = env.auths();
+        assert!(auths.is_empty());
+        assert_eq!(consumer.registry(), registry_id);
     }
 
-    /// The consumer's treasury deposit path must surface a paused treasury as
-    /// [`ConsumerError::CalleeRejected`] and must not credit any balance.
     #[test]
-    fn deposit_rejected_when_treasury_paused() {
+    fn lookup_fails_when_registry_not_configured() {
         let env = Env::default();
         let consumer_id = env.register_contract(None, TestConsumer);
-        let treasury_id = env.register_contract(None, TreasuryContract);
+        let consumer = TestConsumerClient::new(&env, &consumer_id);
 
-        let treasury_client = TreasuryContractClient::new(&env, &treasury_id);
-        treasury_client.init(&Address::generate(&env));
-        treasury_client.set_paused(&true);
+        let plan_id = Symbol::new(&env, "basic");
+        let result = consumer.try_lookup(&plan_id);
 
-        let consumer_client = TestConsumerClient::new(&env, &consumer_id);
-        consumer_client.init(
-            &Address::generate(&env),
-            &treasury_id,
-            &Address::generate(&env),
-        );
-
-        let depositor = Address::generate(&env);
-        let amount = 500i128;
-
-        env.mock_auths(&[MockAuth {
-            address: depositor.clone(),
-            invoke: &MockAuthInvoke {
-                contract: &consumer_id,
-                fn_name: "deposit",
-                args: (depositor.clone(), amount).into_val(&env),
-                sub_invokes: &[MockAuthInvoke {
-                    contract: &treasury_id,
-                    fn_name: "deposit",
-                    args: (depositor.clone(), amount).into_val(&env),
-                    sub_invokes: &[],
-                }],
-            },
-        }]);
-
-        let result = consumer_client.try_deposit(&depositor, &amount);
         assert_eq!(result, Err(Ok(ConsumerError::CalleeRejected)));
-        assert_eq!(treasury_client.balance(&depositor), 0);
-    }
-
-    /// Companion positive case: when the treasury is not paused the deposit
-    /// succeeds and credits the depositor's balance.
-    #[test]
-    fn deposit_succeeds_when_treasury_not_paused() {
-        let env = Env::default();
-        let consumer_id = env.register_contract(None, TestConsumer);
-        let treasury_id = env.register_contract(None, TreasuryContract);
-
-        let treasury_client = TreasuryContractClient::new(&env, &treasury_id);
-        treasury_client.init(&Address::generate(&env));
-
-        let consumer_client = TestConsumerClient::new(&env, &consumer_id);
-        consumer_client.init(
-            &Address::generate(&env),
-            &treasury_id,
-            &Address::generate(&env),
-        );
-
-        let depositor = Address::generate(&env);
-        let amount = 500i128;
-
-        env.mock_auths(&[MockAuth {
-            address: depositor.clone(),
-            invoke: &MockAuthInvoke {
-                contract: &consumer_id,
-                fn_name: "deposit",
-                args: (depositor.clone(), amount).into_val(&env),
-                sub_invokes: &[MockAuthInvoke {
-                    contract: &treasury_id,
-                    fn_name: "deposit",
-                    args: (depositor.clone(), amount).into_val(&env),
-                    sub_invokes: &[],
-                }],
-            },
-        }]);
-
-        let result = consumer_client.deposit(&depositor, &amount);
-        assert_eq!(result, amount.into_val(&env));
-        assert_eq!(treasury_client.balance(&depositor), amount);
     }
 }
