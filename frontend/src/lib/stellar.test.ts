@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { Networks } from '@stellar/stellar-sdk';
-import { DEFAULT_NETWORK_PASSPHRASE, resolveNetworkPassphrase } from './stellar';
+import { Networks, TransactionBuilder } from '@stellar/stellar-sdk';
+import {
+  DEFAULT_NETWORK_PASSPHRASE,
+  buildExtendSubscriptionTx,
+  resolveNetworkPassphrase,
+} from './stellar';
 
 /**
  * Closes #2212: direct unit tests for the network guard in
@@ -25,5 +29,38 @@ describe('resolveNetworkPassphrase', () => {
 
   it('accepts the futurenet passphrase', () => {
     expect(resolveNetworkPassphrase(Networks.FUTURENET)).toBe(Networks.FUTURENET);
+  });
+});
+
+/**
+ * Closes #2314: holds `buildExtendSubscriptionTx` to its documented behaviour
+ * — it builds an unsigned subscription-renewal transaction invoking `extend`
+ * on the subscription contract and returns the unsigned transaction XDR.
+ */
+describe('buildExtendSubscriptionTx', () => {
+  const source = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+  const contractId = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
+
+  it('returns an unsigned transaction XDR invoking extend on the subscription contract', () => {
+    const xdr = buildExtendSubscriptionTx({
+      source,
+      contractId,
+      networkPassphrase: Networks.TESTNET,
+    });
+
+    expect(typeof xdr).toBe('string');
+    expect(xdr.length).toBeGreaterThan(0);
+
+    const tx = TransactionBuilder.fromXDR(xdr, Networks.TESTNET);
+    expect(tx.signatures).toHaveLength(0);
+
+    const operation = tx.operations[0];
+    expect(operation).toBeDefined();
+    expect(operation.type).toBe('invokeHostFunction');
+
+    const invokeOp = operation as unknown as {
+      func: { invokeContractFunction(): { functionName(): { toString(): string } } };
+    };
+    expect(invokeOp.func.invokeContractFunction().functionName().toString()).toBe('extend');
   });
 });
