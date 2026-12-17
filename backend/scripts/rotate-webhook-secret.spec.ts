@@ -1,5 +1,5 @@
 import { createHmac } from 'crypto';
-import { verify } from './rotate-webhook-secret';
+import { safeEqual, verify } from './rotate-webhook-secret';
 
 function sign(secret: string, timestamp: string, payload: string): string {
   return createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
@@ -30,5 +30,24 @@ describe('verify', () => {
   it('rejects a signature computed over a different payload', () => {
     const signature = sign(current, timestamp, '{"event":"other"}');
     expect(verify(payload, timestamp, signature, [current, previous])).toBe(false);
+  });
+});
+
+describe('safeEqual', () => {
+  it('returns true for identical hex signatures', () => {
+    const sig = 'a'.repeat(64);
+    expect(safeEqual(sig, sig)).toBe(true);
+  });
+
+  it('returns false for differing signatures of equal length', () => {
+    const a = 'a'.repeat(64);
+    const b = 'b'.repeat(64);
+    expect(safeEqual(a, b)).toBe(false);
+  });
+
+  it('returns false on length mismatch', () => {
+    expect(safeEqual('a'.repeat(64), 'a'.repeat(32))).toBe(false);
+  });
+});
   });
 });
