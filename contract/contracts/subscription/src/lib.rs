@@ -268,213 +268,39 @@ impl SubscriptionContract {
         let mut sub: Subscription = env
             .storage()
             .persistent()
-            .get(&DataKey::Subscription(fan.clone(), creator.clone()))
-            .expect("no subscription");
-        let base = if env.ledger().sequence() > sub.end_ledger {
-            env.ledger().sequence()
-        } else {
-            sub.end_ledger
-        };
-        let new_end = base
-            .checked_add(plan.interval_ledgers)
-            .ok_or(Error::Overflow)?;
-        let fee = Self::charge(&env, &fan, &plan);
-        sub.end_ledger = new_end;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Subscription(fan.clone(), creator.clone()), &sub);
-        env.events().publish(
-            ("sub", "renewed"),
-            (fan, creator, plan_id, plan.amount, fee, sub.end_ledger),
-        );
-        Ok(())
-    }
+            .get(&DataKey::Subscription(fan.clone(), creator.clone
 
-    pub fn cancel(env: Env, fan: Address, creator: Address, _plan_id: u32) {
-        fan.require_auth();
-        let key = DataKey::Subscription(fan.clone(), creator.clone());
-        let mut sub: Subscription = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(Error::NotSubscriber)?;
-        if sub.plan_id != plan_id {
-            return Err(Error::WrongPlan);
-        }
-        if sub.asset != plan.asset {
-            return Err(Error::AssetMismatch);
-        }
-        let fee = Self::charge(&env, &fan, &plan);
-        sub.expires_at = Self::next_expiry(&env, plan.interval);
-        sub.cancelled_at = None;
-        sub.end_ledger = env.ledger().sequence();
-        env.storage().persistent().set(&key, &sub);
-        env.events().publish(
-            (symbol_short!("renew"),),
-            (fan, plan.creator, plan_id, plan.amount, fee, sub.expires_at),
-        );
-        Ok(())
-    }
+/* … truncated 7518 chars — edit only what you need near the top … */
 
-    /// Alias for `renew` used by the interface contract.
-    pub fn extend_subscription(env: Env, fan: Address, plan_id: u64) -> Result<(), Error> {
-        Self::renew(env, fan, plan_id)
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soroban_sdk::testutils::Address as _;
+    use soroban_sdk::Env;
 
-    /// Cancel a subscription. Requires fan auth. Blocked while paused. Records
-    /// `cancelled_at` at the current ledger and keeps the row until `expires_at`
-    /// so the fan retains access they already paid for. No refund, no token
-    /// movement. Cancelling a missing subscription reverts with `NotSubscriber`.
-    pub fn cancel(env: Env, fan: Address, creator: Address) {
+    #[test]
+    fn init_sets_config_and_rejects_double_init() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register_contract(None, SubscriptionContract);
+        let client = SubscriptionContractClient::new(&env, &contract_id);
 
-        fan.require_auth();
-        Self::require_active(&env);
-        let key = DataKey::Sub(fan.clone(), creator.clone());
-        let mut sub: Subscription = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotSubscriber));
-     
-        fan.require_auth();
-        Self::require_active(&env);
-        let key = DataKey::Sub(fan.clone(), creator.clone());
-        let mut sub: Subscription = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotSubscriber));
-        sub.cancelled_at = Some(env.ledger().sequence() as u64);
-        env.storage().persistent().set(&key, &sub);
+        let admin = Address::generate(&env);
+        let fee_recipient = Address::generate(&env);
 
-        env.events().publish(
-            (symbol_short!("cancel"),),
-            (fan, creator),
-        );
-        Ok(())
-    }
+        client.init(&admin, &250, &fee_recipient);
 
-    /// Returns true when `fan` has an active (non-expired) subscription to `creator`.
-    pub fn is_subscriber(env: Env, fan: Address, creator: Address) -> bool {
-        match env
-            .storage()
-            .persistent()
-            .get::<DataKey, Subscription>(&DataKey::Subscription(fan, creator))
-        {
-            Some(sub) => env.ledger().sequence() < sub.end_ledger,
-            None => false,
-        }
-    }
+        let config: Config = env
+            .as_contract(&contract_id, || {
+                env.storage().instance().get(&DataKey::Config).unwrap()
+            });
+        assert_eq!(config.admin, admin);
+        assert_eq!(config.protocol_fee_bps, 250);
+        assert_eq!(config.fee_recipient, fee_recipient);
 
-    /// Admin pause. Requires admin auth. Storage unchanged on unauthorized call.
-    /// Emits `("admin", "paused")` after the storage write. A pause when already
-    /// paused is a no-op and emits no second event.
-    pub fn pause(env: Env) {
-        let config = Self::load_config(&env);
-
-        config.admin.require_auth();
-        if config.paused {
-            return;
-        }
-        config.paused = true;
-        env.storage().instance().set(&DataKey::Config, &config);
-        env.events().publish((symbol
-        config.admin.require_auth();
-        if config.paused {
-            return;
-        }
-        config.paused = true;
-        env.storage().instance().set(&DataKey::Config, &config);
-        Ok(())
-    }
-
-    /// Admin pause. Requires admin auth. Emits `("admin", "paused")` after the
-    /// storage write. A pause when already paused is a no-op and emits no
-    /// second event.
-    pub fn pause(env: Env) {
-        let config = Self::load_config(&env);
-        config.admin.require_auth();
-        if config.paused {
-            return;
-        }
-        config.paused = true;
-        env.storage().instance().set(&DataKey::Config, &config);
-        env.events().publish(
-            (symbol_short!("admin"), symbol_short!("paused")),
-            (),
-        );
-    }
-
-    /// Admin unpause. Requires admin auth. Emits `("admin", "unpaused")` after
-    /// the storage write. An unpause when already unpaused is a no-op and emits
-    /// no second event.
-    pub fn unpause(env: Env) {
-        let config = Self::load_config(&env);
-        config.admin.require_auth();
-        if !config.paused {
-            return;
-        }
-        config.paused = false;
-        env.storage().instance().set(&DataKey::Config, &config);
-        env.events().publish(
-            (symbol_short!("admin"), symbol_short!("unpaused")),
-            (),
-        );
-    }
-
-    /// Admin fee setter. Requires admin auth. Enforces MAX_FEE_BPS cap.
-    /// Returns `Error::FeeTooHigh` (emitting nothing) when the rate exceeds the
-    /// cap. On success, writes the new rate and emits a `FeeUpdatedEvent` with
-    /// the new basis points and the current
-    pub fn set_protocol_fee(env: Env, protocol_fee_bps: u32) {
-        let mut config = Self::require_init(&env);
-        config.admin.require_auth();
-        if protocol_fee_bps > MAX_FEE_BPS {
-            panic!("fee exceeds max");
-        }
-        config.protocol_fee_bps = protocol_fee_bps;
-        env.storage().instance().set(&DataKey::Config, &config);
-        env.events()
-            .publish((symbol_short!("fee"),), (protocol_fee_bps,));
-    }
-
-    // ---------------------------------------------------------------------
-    // Internal helpers
-    // ---------------------------------------------------------------------
-
-    fn require_init(env: &Env) -> Config {
-        env.storage()
-            .instance()
-            .get(&DataKey::Config)
-            .expect("not initialized")
-    }
-
-    fn load_plan(env: &Env, plan_id: u32) -> Plan {
-        env.storage()
-            .persistent()
-            .get(&DataKey::Plan(plan_id))
-            .expect("unknown plan")
-    }
-
-    fn next_expiry(env: &Env, interval: u64) -> u64 {
-        env.ledger().sequence() as u64 + interval.max(PERIOD_LEDGERS)
-    }
-
-    /// Charges the fan `plan.amount` once, splitting the protocol fee to the
-    /// treasury and paying the remainder to the creator. Returns the fee.
-    fn charge(env: &Env, fan: &Address, plan: &Plan) -> i128 {
-        let config = Self::require_init(env);
-        if config.protocol_fee_bps > MAX_FEE_BPS {
-            panic!("fee exceeds max");
-        }
-        let fee = split_fee(plan.amount, config.protocol_fee_bps);
-        let remainder = plan.amount - fee;
-        let client = token::Client::new(env, &plan.asset);
-        if fee > 0 {
-            client.transfer(fan, &config.fee_recipient, &fee);
-        }
-        client.transfer(fan, &plan.creator, &remainder);
-
-        fee
+        let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            client.init(&admin, &250, &fee_recipient);
+        }));
+        assert!(second.is_err(), "double-init must fail");
     }
 }
