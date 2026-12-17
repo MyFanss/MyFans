@@ -53,7 +53,7 @@ function safeEqual(a: string, b: string): boolean {
  * (dual-secret accept window). The signed payload is `${timestamp}.${payload}`
  * so a stale timestamp cannot be replayed against a fresh body.
  */
-function verify(
+export function verify(
   secrets: string[],
   payload: string,
   signature: string,
@@ -119,7 +119,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err: unknown) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
+}
