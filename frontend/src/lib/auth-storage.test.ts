@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AUTH_TOKEN_KEY, clearAuthToken, isSecureContext, setAuthToken } from './auth-storage';
+import { AUTH_TOKEN_KEY, clearAuthToken, getAuthToken, isSecureContext, setAuthToken } from './auth-storage';
 
 describe('auth-storage', () => {
   afterEach(() => {
@@ -103,5 +103,15 @@ describe('auth-storage', () => {
     vi.stubGlobal('isSecureContext', false);
 
     expect(isSecureContext()).toBe(false);
+  });
+
+  it('returns the stored auth token from localStorage when authenticated', () => {
+    window.localStorage.setItem(AUTH_TOKEN_KEY, 'stored-auth-token');
+
+    expect(getAuthToken()).toBe('stored-auth-token');
+  });
+
+  it('returns null when no auth token is present', () => {
+    expect(getAuthToken()).toBeNull();
   });
 });
