@@ -1,29 +1,59 @@
-import { describe, expect, it } from 'vitest';
-import { Networks } from '@stellar/stellar-sdk';
-import { DEFAULT_NETWORK_PASSPHRASE, resolveNetworkPassphrase } from './stellar';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { Networks, TransactionBuilder } from '@stellar/stellar-sdk';
+import {
+  DEFAULT_NETWORK_PASSPHRASE,
+  resolveNetworkPassphrase,
+  buildSubscriptionTx,
+} from './stellar';
 
-/**
- * Closes #2212: direct unit tests for the network guard in
- * `resolveNetworkPassphrase`. No wallet or transaction building is exercised
- * here — this only checks the passphrase allow-list behaviour.
- */
 describe('resolveNetworkPassphrase', () => {
-  it('throws for an unknown network passphrase', () => {
-    expect(() => resolveNetworkPassphrase('not-a-network')).toThrow(
+  it('defaults to the testnet passphrase when none is supplied', () => {
+    expect(resolveNetworkPassphrase()).toBe(DEFAULT_NETWORK_PASSPHRASE);
+    expect(resolveNetworkPassphrase()).toBe(Networks.TESTNET);
+  });
+
+  it('returns a supplied known Stellar network passphrase', () => {
+    expect(resolveNetworkPassphrase(Networks.PUBLIC)).toBe(Networks.PUBLIC);
+    expect(resolveNetworkPassphrase(Networks.TESTNET)).toBe(Networks.TESTNET);
+    expect(resolveNetworkPassphrase(Networks.FUTURENET)).toBe(Networks.FUTURENET);
+  });
+
+  it('refuses to build when a supplied passphrase is not a known network', () => {
+    expect(() => resolveNetworkPassphrase('Not A Real Network')).toThrow(
       /Unknown network passphrase/,
     );
   });
+});
 
-  it('returns the testnet passphrase when the argument is omitted', () => {
-    expect(resolveNetworkPassphrase()).toBe(Networks.TESTNET);
-    expect(resolveNetworkPassphrase()).toBe(DEFAULT_NETWORK_PASSPHRASE);
+describe('buildSubscriptionTx', () => {
+  const source = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+  const contractId = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
   });
 
-  it('accepts the public passphrase', () => {
-    expect(resolveNetworkPassphrase(Networks.PUBLIC)).toBe(Networks.PUBLIC);
-  });
+  it('builds an unsigned transaction invoking subscribe on the subscription contract', () => {
+    const xdr = buildSubscriptionTx({
+      source,
+      contractId,
+      subscriber: source,
+      creator: source,
+      planId: 1,
+      networkPassphrase: Networks.TESTNET,
+    });
 
-  it('accepts the futurenet passphrase', () => {
-    expect(resolveNetworkPassphrase(Networks.FUTURENET)).toBe(Networks.FUTURENET);
+    expect(typeof xdr).toBe('string');
+    expect(xdr.length).toBeGreaterThan(0);
+
+    const tx = TransactionBuilder.fromXDR(xdr, Networks.TESTNET);
+    expect(tx.signatures).toHaveLength(0);
+
+    const op = tx.operations[0];
+    expect(op.type).toBe('invokeHostFunction');
+    const invoke = op as unknown as {
+      func: { invokeContractFunction: () => { fnName: () => { toString: () => string } } };
+    };
+    expect(invoke.func.invokeContractFunction().fnName().toString()).toBe('subscribe');
   });
 });
