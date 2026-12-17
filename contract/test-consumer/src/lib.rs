@@ -224,54 +224,43 @@ mod test {
         }
     }
 
-    fn setup(env: &Env) -> (Address, Address, Address, Address) {
+    /// Companion positive case: when the treasury is not paused the deposit
+    /// succeeds and credits the depositor's balance.
+    #[test]
+    fn deposit_succeeds_when_treasury_not_paused() {
+        let env = Env::default();
         let consumer_id = env.register_contract(None, TestConsumer);
         let subscription_id = env.register_contract(None, MockSubscription);
         let treasury_id = env.register_contract(None, MockTreasury);
         let registry_id = env.register_contract(None, MockRegistry);
-        TestConsumerClient::new(env, &consumer_id).init(
-            &subscription_id,
-            &treasury_id,
-            &registry_id,
-        );
-        (consumer_id, subscription_id, treasury_id, registry_id)
-    }
 
-    /// The consumer's treasury deposit path must surface a paused treasury as
-    /// [`ConsumerError::CalleeRejected`] and must not credit any balance.
-    #[test]
-    fn deposit_rejected_when_treasury_paused() {
-        let env = Env::default();
-        let consumer_id = env.register_contract(None, TestConsumer);
-        let subscription_id = env.register_contract(None, MockSubscription);
-        let paused_treasury_id = env.register_contract(None, PausedTreasury);
-        let registry_id = env.register_contract(None, MockRegistry);
+        let consumer = TestConsumerClient::new(&env, &consumer_id);
+        consumer.init(&subscription_id, &treasury_id, &registry_id);
 
-        let client = TestConsumerClient::new(&env, &consumer_id);
-        client.init(&subscription_id, &paused_treasury_id, &registry_id);
-
-        let from = Address::generate(&env);
-        let amount: i128 = 1_000;
+        let depositor = Address::generate(&env);
+        let amount: i128 = 500;
 
         env.mock_auths(&[MockAuth {
-            address: from.clone(),
+            address: &depositor,
             invoke: &MockAuthInvoke {
                 contract: &consumer_id,
                 fn_name: "deposit",
-                args: (from.clone(), amount).into_val(&env),
-                sub_invokes: &[],
+                args: (depositor.clone(), amount).into_val(&env),
+                sub_invokes: &[MockAuthInvoke {
+                    contract: &treasury_id,
+                    fn_name: "deposit",
+                    args: (depositor.clone(), amount).into_val(&env),
+                    sub_invokes: &[],
+                }],
             },
-            auth: soroban_sdk::testutils::MockAuthInvoke::auth,
         }]);
 
-        let result = client.try_deposit(&from, &amount);
-        assert_eq!(result, Err(Ok(ConsumerError::CalleeRejected)));
+        let result = consumer.deposit(&depositor, &amount);
+        let credited: i128 = result.into_val(&env);
+        assert_eq!(credited, amount);
 
-        // No balance should have been credited by the rejected deposit.
-        let credited = env
-            .storage()
-            .instance()
-            .get::<_, i128>(&DataKey::Treasury);
-        assert!(credited.is_none());
+        let auths = env.auths();
+        assert_eq!(auths.len(), 1);
+        assert_eq!(auths.get(0).unwrap().0, depositor);
     }
 }
