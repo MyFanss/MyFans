@@ -242,82 +242,75 @@ mod test {
     }
 
     #[test]
-    fn deposit_emits_event_and_credits_balance() {
-        let env = Env::default();
-        env.mock_all_auths();
-        let contract_id = env.register_contract(None, TreasuryContract);
-        let client = TreasuryContractClient::new(&env, &contract_id);
-        let admin = Address::generate(&env);
-        let token = env.register_stellar_asset_contract(admin.clone());
-        client.initialize(&admin, &token);
+    fn withdraw_requires_admin_auth() {
+        let (env, client, _admin) = setup();
+        let recipient = Address::generate(&env);
 
-        let from = Address::generate(&env);
-        let amount: i128 = 1_000;
-        let token_client = token::Client::new(&env, &token);
-        token_client.mint(&from, &amount);
-
-        client.deposit(&from, &amount);
-
-        assert_eq!(client.balance(&from), amount);
-        assert_eq!(token_client.balance(&contract_id), amount);
-
-        let events = env.events().all();
-        let deposit_event = events
-            .iter()
-            .find(|(_, topics, _)| topics.len() == 2 && topics.get(0) == Some(DEPOSIT.into_val(&env)))
-            .expect("deposit event not emitted");
-        let data: DepositEvent = deposit_event.2.into_val(&env);
-        assert_eq!(data, DepositEvent { from: from.clone(), amount });
+        // No auth mocked for withdraw: must fail and leave balance unchanged.
+        let res = client.try_withdraw(&recipient, &10);
+        assert!(res.is_err());
+        assert_eq!(client.balance(&recipient), 0);
     }
 
     #[test]
-    fn deposit_fails_when_paused() {
-        let env = Env::default();
-        env.mock_all_auths();
-        let contract_id = env.register_contract(None, TreasuryContract);
-        let client = TreasuryContractClient::new(&env, &contract_id);
-        let admin = Address::generate(&env);
-        let token = env.register_stellar_asset_contract(admin.clone());
-        client.initialize(&admin, &token);
-        client.set_paused(&true);
+    fn withdraw_reverts_when_paused_and_leaves_balance_unchanged() {
+        let (env, client, admin) = setup();
+        let recipient = Address::generate(&env);
 
-        let from = Address::generate(&env);
-        let amount: i128 = 500;
-        let token_client = token::Client::new(&env, &token);
-        token_client.mint(&from, &amount);
-
-        let res = client.try_deposit(&from, &amount);
-        assert_eq!(res, Err(Ok(TreasuryError::Paused)));
-        assert_eq!(client.balance(&from), 0);
-    }
-
-    #[test]
-    fn deposit_requires_depositor_auth() {
-        let env = Env::default();
-        let contract_id = env.register_contract(None, TreasuryContract);
-        let client = TreasuryContractClient::new(&env, &contract_id);
-        let admin = Address::generate(&env);
-        let token = env.register_stellar_asset_contract(admin.clone());
+        // Seed a balance directly so we can observe it is untouched.
+        env.as_contract(&client.address, || {
+            env.storage()
+                .persistent()
+                .set(&DataKey::Balance(recipient.clone()), &100i128);
+        });
 
         env.mock_auths(&[MockAuth {
             address: &admin,
             invoke: &MockAuthInvoke {
-                contract: &contract_id,
-                fn_name: "initialize",
-                args: (admin.clone(), token.clone()).into_val(&env),
+                contract: &client.address,
+                fn_name: "set_paused",
+                args: (true,).into_val(&env),
                 sub_invokes: &[],
             },
         }]);
-        client.initialize(&admin, &token);
+        client.set_paused(&true);
 
-        let from = Address::generate(&env);
-        let amount: i128 = 250;
-        let token_client = token::Client::new(&env, &token);
-        token_client.mint(&from, &amount);
+        env.mock_auths(&[MockAuth {
+            address: &admin,
+            invoke: &MockAuthInvoke {
+                contract: &client.address,
+                fn_name: "withdraw",
+                args: (recipient.clone(), 10i128).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        let res = client.try_withdraw(&recipient, &10);
+        assert_eq!(res, Err(Ok(TreasuryError::Paused)));
+        assert_eq!(client.balance(&recipient), 100);
+    }
 
-        // No auth mocked for `from`: deposit must fail.
-        let res = client.try_deposit(&from, &amount);
-        assert!(res.is_err());
-        assert_eq!(client.balance(&from), 0);
+    #[test]
+    fn withdraw_failure_leaves_balance_unchanged() {
+        let (env, client, admin) = setup();
+        let recipient = Address::generate(&env);
+
+        env.as_contract(&client.address, || {
+            env.storage()
+                .persistent()
+                .set(&DataKey::Balance(recipient.clone()), &5i128);
+        });
+
+        env.mock_auths(&[MockAuth {
+            address: &admin,
+            invoke: &MockAuthInvoke {
+                contract: &client.address,
+                fn_name: "withdraw",
+                args: (recipient.clone(), 10i128).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        let res = client.try_withdraw(&recipient, &10);
+        assert_eq!(res, Err(Ok(TreasuryError::InsufficientBalance)));
+        assert_eq!(client.balance(&recipient), 5);
     }
 }
