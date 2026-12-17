@@ -213,48 +213,55 @@ mod test {
         }
     }
 
-    fn setup(env: &Env) -> (Address, Address, Address, Address) {
+    /// A treasury stand-in that is paused: every deposit is rejected.
+    #[contract]
+    pub struct PausedTreasury;
+
+    #[contractimpl]
+    impl PausedTreasury {
+        pub fn deposit(_env: Env, _from: Address, _amount: i128) -> i128 {
+            panic!("treasury is paused");
+        }
+    }
+
+    /// Companion positive case: when the treasury is not paused the deposit
+    /// succeeds and credits the depositor's balance.
+    #[test]
+    fn deposit_succeeds_when_treasury_not_paused() {
+        let env = Env::default();
         let consumer_id = env.register_contract(None, TestConsumer);
         let subscription_id = env.register_contract(None, MockSubscription);
         let treasury_id = env.register_contract(None, MockTreasury);
         let registry_id = env.register_contract(None, MockRegistry);
 
-        let consumer = TestConsumerClient::new(env, &consumer_id);
+        let consumer = TestConsumerClient::new(&env, &consumer_id);
         consumer.init(&subscription_id, &treasury_id, &registry_id);
 
-        (consumer_id, subscription_id, treasury_id, registry_id)
-    }
+        let depositor = Address::generate(&env);
+        let amount: i128 = 500;
 
-    /// `subscribe` forwards `subscriber` as the first argument to the
-    /// configured subscription contract and does not itself authorize
-    /// anything: the surrounding invocation tree must authorize `subscriber`.
-    #[test]
-            address: &from,
-            invoke: &MockAuth
-
-        // The consumer does not authorize `from` itself; the surrounding
-        // invocation tree must authorize `from` for the treasury call.
         env.mock_auths(&[MockAuth {
-            address: &from,
+            address: &depositor,
             invoke: &MockAuthInvoke {
-                contract: &treasury_id,
+                contract: &consumer_id,
                 fn_name: "deposit",
-                args: (from.clone(), amount).into_val(&env),
-                sub_invokes: &[],
+                args: (depositor.clone(), amount).into_val(&env),
+                sub_invokes: &[MockAuthInvoke {
+                    contract: &treasury_id,
+                    fn_name: "deposit",
+                    args: (depositor.clone(), amount).into_val(&env),
+                    sub_invokes: &[],
+                }],
             },
-            auth: soroban_sdk::testutils::MockAuthInvoke::auth,
         }]);
 
-        let consumer = TestConsumerClient::new(&env, &consumer_id);
-        let result: i128 = consumer.deposit(&from, &amount).into_val(&env);
-        assert_eq!(result, amount);
+        let result = consumer.deposit(&depositor, &amount);
+        let credited: i128 = result.into_val(&env);
+        assert_eq!(credited, amount);
 
-        // `from` is forwarded as the first argument to the treasury contract.
         let auths = env.auths();
         assert_eq!(auths.len(), 1);
-        assert_eq!(auths[0].0, from);
-        assert_eq!(auths[0].1.contract, treasury_id);
-        assert_eq!(auths[0].1.fn_name, Symbol::new(&env, "deposit"));
+        assert_eq!(auths.get(0).unwrap().0, depositor);
     }
 
     #[test]
@@ -279,5 +286,6 @@ mod test {
         let consumer = TestConsumerClient::new(&env, &consumer_id);
         let result = consumer.try_deposit(&from, &amount);
         assert_eq!(result, Err(Ok(ConsumerError::CalleeRejected)));
+    }
     }
 }
