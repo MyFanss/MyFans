@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AUTH_TOKEN_KEY, clearAuthToken, setAuthToken } from './auth-storage';
+import { AUTH_TOKEN_KEY, clearAuthToken, isSecureContext, setAuthToken } from './auth-storage';
 
 describe('auth-storage', () => {
   afterEach(() => {
@@ -91,5 +91,17 @@ describe('auth-storage', () => {
     await clearAuthToken();
 
     expect(window.localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+  });
+
+  it('reports a secure context when window.isSecureContext is true', () => {
+    vi.stubGlobal('isSecureContext', true);
+
+    expect(isSecureContext()).toBe(true);
+  });
+
+  it('reports a non-secure context when window.isSecureContext is false', () => {
+    vi.stubGlobal('isSecureContext', false);
+
+    expect(isSecureContext()).toBe(false);
   });
 });
