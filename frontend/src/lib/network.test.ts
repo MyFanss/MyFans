@@ -52,6 +52,31 @@ describe('NETWORK_GUARD', () => {
     expect(mockedCheckNetworkGuard).toHaveBeenCalledWith('public', 'public');
   });
 
+  it('returns the guard result when the plan network matches the configured network', () => {
+    delete process.env[ENV_KEY];
+    mockedCheckNetworkGuard.mockReturnValueOnce({ ok: true, expected: 'TESTNET', actual: 'TESTNET' });
+
+    const result = NETWORK_GUARD('testnet');
+
+    expect(result).toEqual({ ok: true, expected: 'TESTNET', actual: 'TESTNET' });
+  });
+
+  it('returns a NetworkGuardResult with a reason string when the plan network mismatches the configured network', () => {
+    process.env[ENV_KEY] = 'public';
+    mockedCheckNetworkGuard.mockReturnValueOnce({
+      ok: false,
+      expected: 'PUBLIC',
+      actual: 'TESTNET',
+      reason: 'Plan targets TESTNET but the app is configured for PUBLIC',
+    });
+
+    const result = NETWORK_GUARD('testnet');
+
+    expect(result.ok).toBe(false);
+    expect(typeof result.reason).toBe('string');
+    expect(result.reason).toBe('Plan targets TESTNET but the app is configured for PUBLIC');
+  });
+
   it('restores the environment variable after each test', () => {
     expect(process.env[ENV_KEY]).toBe(originalValue);
   });
