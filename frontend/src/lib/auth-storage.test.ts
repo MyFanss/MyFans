@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AUTH_TOKEN_KEY, clearAuthToken, setAuthToken } from './auth-storage';
+import { AUTH_TOKEN_KEY, clearAuthToken, getAuthToken, isSecureContext, setAuthToken } from './auth-storage';
 
 describe('auth-storage', () => {
   afterEach(() => {
@@ -131,6 +131,28 @@ describe('auth-storage', () => {
     expect(window.localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
   });
 
+  it('reports a secure context when window.isSecureContext is true', () => {
+    vi.stubGlobal('isSecureContext', true);
+
+    expect(isSecureContext()).toBe(true);
+  });
+
+  it('reports a non-secure context when window.isSecureContext is false', () => {
+    vi.stubGlobal('isSecureContext', false);
+
+    expect(isSecureContext()).toBe(false);
+  });
+
+  it('returns the stored auth token from localStorage when authenticated', () => {
+    window.localStorage.setItem(AUTH_TOKEN_KEY, 'stored-auth-token');
+
+    expect(getAuthToken()).toBe('stored-auth-token');
+  });
+
+  it('returns null when no auth token is present', () => {
+    expect(getAuthToken()).toBeNull();
+  });
+
   it('removes the auth token from both localStorage and the cookie on sign-out (#2291)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
     window.localStorage.setItem(AUTH_TOKEN_KEY, 'token-to-clear');
@@ -172,5 +194,6 @@ describe('auth-storage', () => {
         delete owner.cookie;
       }
     }
+  });
   });
 });
