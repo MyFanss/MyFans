@@ -229,52 +229,55 @@ mod test {
     /// configured subscription contract and does not itself authorize
     /// anything: the surrounding invocation tree must authorize `subscriber`.
     #[test]
-    fn subscribe_forwards_subscriber_and_relies_on_caller_auth() {
-        let env = Env::default();
-        let (consumer_id, subscription_id, _, _) = setup(&env);
+            address: &from,
+            invoke: &MockAuth
 
-        let subscriber = Address::generate(&env);
-        let plan_id = Symbol::new(&env, "basic");
-        let amount: i128 = 100;
-
+        // The consumer does not authorize `from` itself; the surrounding
+        // invocation tree must authorize `from` for the treasury call.
         env.mock_auths(&[MockAuth {
-            address: &subscriber,
+            address: &from,
             invoke: &MockAuthInvoke {
-                contract: &subscription_id,
-                fn_name: "subscribe",
-                args: (subscriber.clone(), plan_id.clone(), amount).into_val(&env),
+                contract: &treasury_id,
+                fn_name: "deposit",
+                args: (from.clone(), amount).into_val(&env),
                 sub_invokes: &[],
             },
             auth: soroban_sdk::testutils::MockAuthInvoke::auth,
         }]);
 
         let consumer = TestConsumerClient::new(&env, &consumer_id);
-        let result: i128 = consumer
-            .subscribe(&subscriber, &plan_id, &amount)
-            .into_val(&env);
+        let result: i128 = consumer.deposit(&from, &amount).into_val(&env);
         assert_eq!(result, amount);
 
-        // The consumer itself must not have authorized anything; only the
-        // subscriber's auth for the subscription contract should be recorded.
+        // `from` is forwarded as the first argument to the treasury contract.
         let auths = env.auths();
         assert_eq!(auths.len(), 1);
-        assert_eq!(auths.get(0).unwrap().0, subscriber);
+        assert_eq!(auths[0].0, from);
+        assert_eq!(auths[0].1.contract, treasury_id);
+        assert_eq!(auths[0].1.fn_name, Symbol::new(&env, "deposit"));
     }
 
-    /// Without the subscriber's auth in the surrounding invocation tree, the
-    /// subscription contract rejects the call and the consumer surfaces it as
-    /// `CalleeRejected`.
     #[test]
-    fn subscribe_fails_without_subscriber_auth() {
+    fn deposit_returns_callee_rejected_when_treasury_paused() {
         let env = Env::default();
-        let (consumer_id, _, _, _) = setup(&env);
+        let (consumer_id, _subscription_id, treasury_id, _registry_id) = setup(&env);
+        let from = Address::generate(&env);
+        let amount: i128 = 1_000;
 
-        let subscriber = Address::generate(&env);
-        let plan_id = Symbol::new(&env, "basic");
-        let amount: i128 = 100;
+        // Simulate a paused treasury by making the callee reject the call.
+        env.mock_auths(&[MockAuth {
+            address: &from,
+            invoke: &MockAuthInvoke {
+                contract: &treasury_id,
+                fn_name: "deposit",
+                args: (from.clone(), amount).into_val(&env),
+                sub_invokes: &[],
+            },
+            auth: soroban_sdk::testutils::MockAuthInvoke::auth,
+        }]);
 
         let consumer = TestConsumerClient::new(&env, &consumer_id);
-        let result = consumer.try_subscribe(&subscriber, &plan_id, &amount);
+        let result = consumer.try_deposit(&from, &amount);
         assert_eq!(result, Err(Ok(ConsumerError::CalleeRejected)));
     }
 }

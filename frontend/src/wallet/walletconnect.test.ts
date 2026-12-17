@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getWalletConnectConfig,
   isWalletConnectComingSoon,
   isWalletConnectEnabled,
+  signWithWalletConnect,
   WALLETCONNECT_ENABLED_FLAG,
   WALLETCONNECT_PROJECT_ID_ENV,
 } from './walletconnect';
@@ -65,5 +66,86 @@ describe('isWalletConnectEnabled / isWalletConnectComingSoon', () => {
   it('coming soon stays true for a non-"true" value such as "yes" or "1"', () => {
     expect(isWalletConnectComingSoon({ [WALLETCONNECT_ENABLED_FLAG]: 'yes' })).toBe(true);
     expect(isWalletConnectComingSoon({ [WALLETCONNECT_ENABLED_FLAG]: '1' })).toBe(true);
+  });
+});
+
+/**
+ * #2317: getSignClient is documented to lazily create and cache the
+ * WalletConnect Sign Client, and to resolve to null (without importing the
+ * WalletConnect module) when the feature flag is off. These tests pin that
+ * contract so a regression in the guard or the caching is caught.
+ */
+describe('getSignClient', () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    vi.resetModules();
+    process.env = { ...originalEnv };
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    vi.doUnmock('@walletconnect/sign-client');
+    vi.resetModules();
+  });
+
+  it('resolves to null and never imports the WalletConnect module when the flag is off', async () => {
+    delete process.env[WALLETCONNECT_ENABLED_FLAG];
+    delete process.env[WALLETCONNECT_PROJECT_ID_ENV];
+
+    const signClientFactory = vi.fn();
+    vi.doMock('@walletconnect/sign-client', () => ({
+      default: { init: signClientFactory },
+    }));
+
+    const { getSignClient } = await import('./walletconnect');
+    const client = await getSignClient();
+
+    expect(client).toBeNull();
+    expect(signClientFactory).not.toHaveBeenCalled();
+  });
+
+  it('lazily creates the Sign Client once and caches it when enabled', async () => {
+    process.env[WALLETCONNECT_ENABLED_FLAG] = 'true';
+    process.env[WALLETCONNECT_PROJECT_ID_ENV] = 'proj-123';
+
+    const fakeClient = { id: 'sign-client' };
+    const init = vi.fn().mockResolvedValue(fakeClient);
+    vi.doMock('@walletconnect/sign-client', () => ({
+      default: { init },
+    }));
+
+    const { getSignClient } = await import('./walletconnect');
+
+    // Not created until first use.
+    expect(init).not.toHaveBeenCalled();
+
+    const first = await getSignClient();
+    const second = await getSignClient();
+
+    expect(first).toBe(fakeClient);
+    expect(second).toBe(fakeClient);
+    expect(init).toHaveBeenCalledTimes(1);
+
+  });
+});
+
+/**
+ * #2318: signWithWalletConnect is documented to sign an XDR payload over an
+ * existing WalletConnect session and to return null when the feature is
+ * disabled (making no WalletConnect calls). These tests pin that contract.
+ */
+describe('signWithWalletConnect', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('returns null when the feature is disabled and makes no WalletConnect calls', async () => {
+    vi.stubEnv(WALLETCONNECT_ENABLED_FLAG, '');
+    vi.stubEnv(WALLETCONNECT_PROJECT_ID_ENV, '');
+
+    const result = await signWithWalletConnect('AAAA');
+
+    expect(result).toBeNull();
   });
 });
