@@ -29,16 +29,25 @@ describe('network.ts', () => {
     expect(networkLabel('unknown')).toBe('Unknown network');
   });
 
-  it('guardNetwork handles match and error cases', () => {
+  it('guardNetwork allows matching wallet and configured networks', () => {
     expect(guardNetwork(NETWORK_PASSPHRASES.testnet, 'testnet')).toEqual({ ok: true, configured: 'testnet', wallet: 'testnet' });
+    expect(guardNetwork(NETWORK_PASSPHRASES.mainnet, 'mainnet')).toEqual({ ok: true, configured: 'mainnet', wallet: 'mainnet' });
+  });
+
+  it('guardNetwork blocks when wallet network does not match configured network', () => {
+    const mismatch = guardNetwork(NETWORK_PASSPHRASES.mainnet, 'testnet');
+    expect(mismatch.ok).toBe(false);
+    expect(mismatch.configured).toBe('testnet');
+    expect(mismatch.wallet).toBe('mainnet');
+    expect(mismatch.message).toBeTruthy();
+  });
+
+  it('guardNetwork blocks when configured or wallet network is unknown', () => {
     const unkCfg = guardNetwork(NETWORK_PASSPHRASES.testnet, 'invalid');
     expect(unkCfg.ok).toBe(false);
     expect(unkCfg.message).toBeTruthy();
     const unkWal = guardNetwork('invalid', 'testnet');
     expect(unkWal.ok).toBe(false);
     expect(unkWal.message).toBeTruthy();
-    const mismatch = guardNetwork(NETWORK_PASSPHRASES.mainnet, 'testnet');
-    expect(mismatch.ok).toBe(false);
-    expect(mismatch.message).toBeTruthy();
   });
 });
