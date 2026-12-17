@@ -18,7 +18,7 @@ import { setAuthToken } from '@/lib/auth-storage';
 import { useUser } from '@/context/UserContext';
 
 /** Only allow redirects to same-origin paths to prevent open-redirect. */
-function isSafeReturnUrl(url: string | null): url is string {
+export function isSafeReturnUrl(url: string | null): url is string {
   if (!url) return false;
   // Must be a relative path starting with /
   return url.startsWith('/') && !url.startsWith('//');

@@ -297,4 +297,33 @@ mod tests {
         });
         assert!(result.is_err());
     }
+
+    use soroban_sdk::{symbol_short, Env};
+
+    /// `fee_updated` is documented as "Emitted by the admin fee setter".
+    ///
+    /// Pin the topic symbol so the admin fee setter's event topic cannot drift
+    /// away from the frozen `"fee"` symbol consumed by the backend poller and
+    /// the CI fixture.
+    #[test]
+    fn fee_updated_topic_is_fee() {
+        let env = Env::default();
+        let _ = &env;
+        assert_eq!(topics::fee_updated(), symbol_short!("fee"));
+    }
+
+    /// The `FeeUpdatedEvent` body carries the new fee and recipient, matching
+    /// the documented admin fee setter emission.
+    #[test]
+    fn fee_updated_event_body_round_trips() {
+        let env = Env::default();
+        let recipient = Address::generate(&env);
+        let event = FeeUpdatedEvent {
+            protocol_fee_bps: 250,
+            fee_recipient: recipient.clone(),
+        };
+        assert_eq!(event.protocol_fee_bps, 250);
+        assert_eq!(event.fee_recipient, recipient);
+    }
+    }
 }
