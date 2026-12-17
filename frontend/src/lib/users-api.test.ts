@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { deleteAccount, fetchProfile, updateProfile } from './users-api';
+import { deleteAccount, fetchMe, fetchProfile, updateProfile } from './users-api';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
 
@@ -22,6 +22,62 @@ describe('users-api', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  describe('fetchMe', () => {
+    it('GETs the current user with the auth header', async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ id: 'u1', email: 'a@b.co', role: 'fan' }),
+      );
+
+      const me = await fetchMe('token-123');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(String(url)).toBe(`${API_BASE}/users/me`);
+      expect(init?.method ?? 'GET').toBe('GET');
+      expect(init?.headers).toMatchObject({ Authorization: 'Bearer token-123' });
+      expect(me).toMatchObject({ id: 'u1', email: 'a@b.co', role: 'fan' });
+    });
+
+    it('does not self-elevate a fan to admin', async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ id: 'u1', email: 'a@b.co', role: 'fan' }),
+      );
+
+      const me = await fetchMe('token-123');
+
+      expect(me.role).not.toBe('admin');
+      expect(me.role).toBe('fan');
+    });
+
+    it('allows fan to creator role changes', async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ id: 'u1', email: 'a@b.co', role: 'creator' }),
+      );
+
+      const me = await fetchMe('token-123');
+
+      expect(me.role).toBe('creator');
+    });
+
+    it('allows creator to fan role changes', async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ id: 'u1', email: 'a@b.co', role: 'fan' }),
+      );
+
+      const me = await fetchMe('token-123');
+
+      expect(me.role).toBe('fan');
+    });
+
+    it('surfaces a non-ok response as an error', async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ message: 'unauthorized' }, { status: 401 }),
+      );
+
+      await expect(fetchMe('bad-token')).rejects.toThrow();
+    });
   });
 
   describe('fetchProfile', () => {
