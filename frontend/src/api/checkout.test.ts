@@ -96,21 +96,6 @@ describe('fetchCheckoutHistory', () => {
 
     await expect(fetchCheckoutHistory()).resolves.toEqual(entries);
   });
-});
-
-    await expect(fetchCheckoutHistory()).resolves.toEqual(entries);
-  });
-
-  it('normalizes a bare array payload', async () => {
-    const entries = [makeEntry()];
-    globalThis.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => entries,
-    }) as unknown as typeof fetch;
-
-    await expect(fetchCheckoutHistory()).resolves.toEqual(entries);
-  });
 
   it('returns an empty array for a malformed payload without entries', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
@@ -118,9 +103,6 @@ describe('fetchCheckoutHistory', () => {
       status: 200,
       json: async () => ({}),
     }) as unknown as typeof fetch;
-
-    await expect(fetchCheckoutHistory()).resolves.toEqual([]);
-  });
 
     await expect(fetchCheckoutHistory()).resolves.toEqual([]);
   });
@@ -133,6 +115,26 @@ describe('fetchCheckoutHistory', () => {
 
     await expect(fetchCheckoutHistory()).rejects.toThrow(/500/);
   });
+
+  it('returns signed entries with their txHash and unsigned entries without a placeholder hash', async () => {
+    const signed = makeEntry({ id: 'chk_signed', txHash: '0xsignedhash' });
+    const omitted = makeEntry({ id: 'chk_omitted' });
+    const nulled = makeEntry({ id: 'chk_null', txHash: null });
+    mockApiFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ entries: [signed, omitted, nulled] }),
+    });
+
+    const result = await fetchCheckoutHistory();
+
+    expect(result).toHaveLength(3);
+    expect(result[0].txHash).toBe('0xsignedhash');
+    expect(hasSignedTxHash(result[0])).toBe(true);
+    expect(result[1].txHash ?? null).toBeNull();
+    expect(hasSignedTxHash(result[1])).toBe(false);
+    expect(result[2].txHash ?? null).toBeNull();
+    expect(hasSignedTxHash(result[2])).toBe(false);
+  });
 });
 
 describe('hasSignedTxHash', () => {
@@ -144,7 +146,5 @@ describe('hasSignedTxHash', () => {
 
   it('is true for a non-empty hash', () => {
     expect(hasSignedTxHash({ txHash: '0x1234' })).toBe(true);
-  });
-});
   });
 });
