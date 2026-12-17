@@ -12,7 +12,7 @@ vi.mock('@stellar/freighter-api', () => ({
   requestAccess: (...args: unknown[]) => requestAccessMock(...args),
 }));
 
-import { assertNetwork, connectFreighter, detectFreighter, signTransaction, signSubscribeTransaction, mapWalletError, WalletError } from './freighter';
+import { assertNetwork, connectFreighter, detectFreighter, signTransaction, signSubscribeTransaction, signCancelTransaction, mapWalletError, WalletError } from './freighter';
 
 const EXPECTED_PASSPHRASE = 'Test SDF Network ; September 2015';
 const OTHER_PASSPHRASE = 'Public Global Stellar Network ; September 2015';
@@ -147,6 +147,31 @@ describe('freighter network guard', () => {
       getNetworkMock.mockResolvedValue({ networkPassphrase: OTHER_PASSPHRASE });
 
       await expect(signSubscribeTransaction('subscribe-xdr', EXPECTED_PASSPHRASE)).rejects.toMatchObject({
+        code: 'NETWORK_MISMATCH',
+      });
+      expect(signTransactionMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('signCancelTransaction (#2321)', () => {
+    it('signs a cancel transaction XDR through Freighter after the network guard passes', async () => {
+      getNetworkMock.mockResolvedValue({ networkPassphrase: EXPECTED_PASSPHRASE });
+      signTransactionMock.mockResolvedValue('signed-cancel-xdr');
+
+      await expect(signCancelTransaction('cancel-xdr', EXPECTED_PASSPHRASE)).resolves.toBe(
+        'signed-cancel-xdr',
+      );
+      expect(getNetworkMock).toHaveBeenCalledTimes(1);
+      expect(signTransactionMock).toHaveBeenCalledTimes(1);
+      expect(signTransactionMock).toHaveBeenCalledWith('cancel-xdr', {
+        networkPassphrase: EXPECTED_PASSPHRASE,
+      });
+    });
+
+    it('throws NETWORK_MISMATCH and does not call the Freighter signer on a mismatch', async () => {
+      getNetworkMock.mockResolvedValue({ networkPassphrase: OTHER_PASSPHRASE });
+
+      await expect(signCancelTransaction('cancel-xdr', EXPECTED_PASSPHRASE)).rejects.toMatchObject({
         code: 'NETWORK_MISMATCH',
       });
       expect(signTransactionMock).not.toHaveBeenCalled();
