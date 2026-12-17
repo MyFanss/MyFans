@@ -266,3 +266,18 @@ Ass
 
 <!-- handsoff-issue-1944 -->
 - #1944: frontend/lib/api-client.ts: add unit tests for request/get/post, error envelope, and 204 handling
+
+<!-- handsoff-issue-2334 -->
+- #2334: Hold subscribe in contract/contracts/subscription/src/lib.rs to its documented behavior
+
+<!-- handsoff-issue-2335 -->
+- #2335: Hold renew in contract/contracts/subscription/src/lib.rs to its documented behavior
+
+<!-- handsoff-issue-2336 -->
+- #2336: Hold cancel in contract/contracts/subscription/src/lib.rs to its documented behavior
+
+<!-- handsoff-issue-2300 -->
+- #2300: Hold unpause in contract/contracts/subscription/src/lib.rs to its documented behavior
+
+<!-- handsoff-issue-2288 -->
+- #2288: Hold set_protocol_fee in contract/contracts/subscription/src/lib.rs to its documented behavior

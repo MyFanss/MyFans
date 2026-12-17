@@ -2,6 +2,9 @@
  * #2213: fetchPlan returns null on a 404 (the canonical "plan was deleted"
  * signal usePlan relies on) and throws on any other non-OK status, so a
  * 500 is never mistaken for a deleted plan.
+ *
+ * #2308: fetchPlan is documented as returning the Stellar network the plan
+ * settles on (e.g. 'TESTNET'); assert that documented behavior.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchPlan } from './plans';
@@ -52,5 +55,25 @@ describe('fetchPlan', () => {
 
     const plan = await fetchPlan('plan-1');
     expect(plan?.id).toBe('plan-1');
+  });
+
+  it('returns the Stellar network the plan settles on (e.g. TESTNET)', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      status: 200,
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          id: 'plan-1',
+          creator: 'creator-1',
+          asset: 'USDC',
+          amount: '9.99',
+          interval: '30d',
+          network: 'TESTNET',
+        }),
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const plan = await fetchPlan('plan-1');
+    expect(plan?.network).toBe('TESTNET');
   });
 });

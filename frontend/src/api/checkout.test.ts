@@ -115,4 +115,35 @@ describe('fetchCheckoutHistory', () => {
 
     await expect(fetchCheckoutHistory()).rejects.toThrow(/500/);
   });
+
+  it('returns signed entries with their txHash and unsigned entries without a placeholder hash', async () => {
+    const signed = makeEntry({ id: 'chk_signed', txHash: '0xsignedhash' });
+    const omitted = makeEntry({ id: 'chk_omitted' });
+    const nulled = makeEntry({ id: 'chk_null', txHash: null });
+    mockApiFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ entries: [signed, omitted, nulled] }),
+    });
+
+    const result = await fetchCheckoutHistory();
+
+    expect(result).toHaveLength(3);
+    expect(result[0].txHash).toBe('0xsignedhash');
+    expect(hasSignedTxHash(result[0])).toBe(true);
+    expect(result[1].txHash ?? null).toBeNull();
+    expect(hasSignedTxHash(result[1])).toBe(false);
+    expect(result[2].txHash ?? null).toBeNull();
+    expect(hasSignedTxHash(result[2])).toBe(false);
+  });
+});
+describe('hasSignedTxHash', () => {
+  it('is false for undefined, null, and whitespace-only txHash', () => {
+    expect(hasSignedTxHash({ txHash: undefined })).toBe(false);
+    expect(hasSignedTxHash({ txHash: null })).toBe(false);
+    expect(hasSignedTxHash({ txHash: '   ' })).toBe(false);
+  });
+
+  it('is true for a non-empty hash', () => {
+    expect(hasSignedTxHash({ txHash: '0x1234' })).toBe(true);
+  });
 });

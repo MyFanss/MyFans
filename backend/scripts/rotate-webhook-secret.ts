@@ -39,7 +39,7 @@ function sign(secret: string, payload: string): string {
  * Constant-time comparison of two hex signatures.
  * Returns false on length mismatch without leaking timing information.
  */
-function safeEqual(a: string, b: string): boolean {
+export function safeEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.length !== bufB.length) return false;
@@ -53,7 +53,7 @@ function safeEqual(a: string, b: string): boolean {
  * (dual-secret accept window). The signed payload is `${timestamp}.${payload}`
  * so a stale timestamp cannot be replayed against a fresh body.
  */
-function verify(
+export function verify(
   secrets: string[],
   payload: string,
   signature: string,
