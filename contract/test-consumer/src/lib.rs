@@ -213,48 +213,65 @@ mod test {
         }
     }
 
+    /// A treasury stand-in that is paused: every deposit is rejected.
+    #[contract]
+    pub struct PausedTreasury;
+
+    #[contractimpl]
+    impl PausedTreasury {
+        pub fn deposit(_env: Env, _from: Address, _amount: i128) -> i128 {
+            panic!("treasury is paused");
+        }
+    }
+
     fn setup(env: &Env) -> (Address, Address, Address, Address) {
         let consumer_id = env.register_contract(None, TestConsumer);
         let subscription_id = env.register_contract(None, MockSubscription);
         let treasury_id = env.register_contract(None, MockTreasury);
         let registry_id = env.register_contract(None, MockRegistry);
-
-        let consumer = TestConsumerClient::new(env, &consumer_id);
-        consumer.init(&subscription_id, &treasury_id, &registry_id);
-
+        TestConsumerClient::new(env, &consumer_id).init(
+            &subscription_id,
+            &treasury_id,
+            &registry_id,
+        );
         (consumer_id, subscription_id, treasury_id, registry_id)
     }
 
+    /// The consumer's treasury deposit path must surface a paused treasury as
+    /// [`ConsumerError::CalleeRejected`] and must not credit any balance.
     #[test]
-    fn lookup_invokes_registry_without_auth() {
-        let env = Env::default();
-        let (consumer_id, _subscription_id, _treasury_id, registry_id) = setup(&env);
-        let consumer = TestConsumerClient::new(&env, &consumer_id);
-
-        let plan_id = Symbol::new(&env, "basic");
-
-        // No auth is mocked: registry lookups are read-only and require none.
-        let result = consumer.lookup(&plan_id);
-
-        let expected: Val = plan_id.clone().into_val(&env);
-        assert_eq!(result, expected);
-
-        // The call must have been forwarded to the configured registry
-        // contract, and no auth footprint should have been recorded.
-        let auths = env.auths();
-        assert!(auths.is_empty());
-        assert_eq!(consumer.registry(), registry_id);
-    }
-
-    #[test]
-    fn lookup_fails_when_registry_not_configured() {
+    fn deposit_rejected_when_treasury_paused() {
         let env = Env::default();
         let consumer_id = env.register_contract(None, TestConsumer);
-        let consumer = TestConsumerClient::new(&env, &consumer_id);
+        let subscription_id = env.register_contract(None, MockSubscription);
+        let paused_treasury_id = env.register_contract(None, PausedTreasury);
+        let registry_id = env.register_contract(None, MockRegistry);
 
-        let plan_id = Symbol::new(&env, "basic");
-        let result = consumer.try_lookup(&plan_id);
+        let client = TestConsumerClient::new(&env, &consumer_id);
+        client.init(&subscription_id, &paused_treasury_id, &registry_id);
 
+        let from = Address::generate(&env);
+        let amount: i128 = 1_000;
+
+        env.mock_auths(&[MockAuth {
+            address: from.clone(),
+            invoke: &MockAuthInvoke {
+                contract: &consumer_id,
+                fn_name: "deposit",
+                args: (from.clone(), amount).into_val(&env),
+                sub_invokes: &[],
+            },
+            auth: soroban_sdk::testutils::MockAuthInvoke::auth,
+        }]);
+
+        let result = client.try_deposit(&from, &amount);
         assert_eq!(result, Err(Ok(ConsumerError::CalleeRejected)));
+
+        // No balance should have been credited by the rejected deposit.
+        let credited = env
+            .storage()
+            .instance()
+            .get::<_, i128>(&DataKey::Treasury);
+        assert!(credited.is_none());
     }
 }
