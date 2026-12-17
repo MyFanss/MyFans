@@ -225,12 +225,12 @@ mod test {
         (consumer_id, subscription_id, treasury_id, registry_id)
     }
 
+    /// `subscribe` forwards `subscriber` as the first argument to the
+    /// configured subscription contract and does not itself authorize
+    /// anything: the surrounding invocation tree must authorize `subscriber`.
     #[test]
-    fn deposit_forwards_from_and_requires_caller_auth() {
-        let env = Env::default();
-        let (consumer_id, _subscription_id, treasury_id, _registry_id) = setup(&env);
-        let from = Address::generate(&env);
-        let amount: i128 = 1_000;
+            address: &from,
+            invoke: &MockAuth
 
         // The consumer does not authorize `from` itself; the surrounding
         // invocation tree must authorize `from` for the treasury call.
