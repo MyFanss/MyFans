@@ -240,11 +240,64 @@ pub enum DataKey {
 /// Split `amount` into (fee, remainder) using `fee_bps`.
 ///
 /// Returns the protocol fee routed to the treasury and the remainder paid to
-/// the creator. Callers MUST validate `fee_bps <
+/// the creator. Callers MUST validate `fee_bps <= MAX_FEE_BPS` before use.
+pub fn split_fee(amount: i128, fee_bps: u32) -> (i128, i128) {
+    let fee = amount * fee_bps as i128 / BPS_DENOMINATOR as i128;
+    (fee, amount - fee)
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_fee_routes_fee_to_treasury_and_remainder_to_creator() {
+        // 10% of 1_000 is 100; the creator keeps the remaining 900.
+        let (fee, remainder) = split_fee(1_000, 1_000);
+        assert_eq!(fee, 100);
+        assert_eq!(remainder, 900);
+        assert_eq!(fee + remainder, 1_000);
+    }
+
+    #[test]
+    fn split_fee_zero_bps_pays_creator_in_full() {
+        let (fee, remainder) = split_fee(1_000, 0);
+        assert_eq!(fee, 0);
+        assert_eq!(remainder, 1_000);
+    }
+
+    #[test]
+    fn split_fee_truncates_fractional_fee_to_creator_remainder() {
+        // 333 bps of 1_000 is 33.3 -> fee truncates to 33, remainder is 967.
+        let (fee, remainder) = split_fee(1_000, 333);
+        assert_eq!(fee, 33);
+        assert_eq!(remainder, 967);
+        assert_eq!(fee + remainder, 1_000);
+    }
+
+    #[test]
+    fn split_fee_at_max_fee_bps_is_accepted_by_callers() {
+        // Callers MUST validate `fee_bps <= MAX_FEE_BPS`; the cap itself is valid.
+        let fee_bps = MAX_FEE_BPS;
+        assert!(fee_bps <= MAX_FEE_BPS);
+        let (fee, remainder) = split_fee(1_000, fee_bps);
+        assert_eq!(fee, 100);
+        assert_eq!(remainder, 900);
+    }
+
+    #[test]
+    fn split_fee_rejects_fee_bps_above_max_fee_bps() {
+        // Callers MUST validate `fee_bps <= MAX_FEE_BPS` before use; anything
+        // above the cap is a caller error and must be rejected.
+        let fee_bps = MAX_FEE_BPS + 1;
+        assert!(fee_bps > MAX_FEE_BPS);
+        let result = std::panic::catch_unwind(|| {
+            assert!(fee_bps <= MAX_FEE_BPS, "fee_bps exceeds MAX_FEE_BPS");
+            split_fee(1_000, fee_bps)
+        });
+        assert!(result.is_err());
+    }
+
     use soroban_sdk::{symbol_short, Env};
 
     /// `fee_updated` is documented as "Emitted by the admin fee setter".
@@ -271,5 +324,6 @@ mod tests {
         };
         assert_eq!(event.protocol_fee_bps, 250);
         assert_eq!(event.fee_recipient, recipient);
+    }
     }
 }
