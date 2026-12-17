@@ -53,7 +53,7 @@ export function safeEqual(a: string, b: string): boolean {
  * (dual-secret accept window). The signed payload is `${timestamp}.${payload}`
  * so a stale timestamp cannot be replayed against a fresh body.
  */
-function verify(
+export function verify(
   secrets: string[],
   payload: string,
   signature: string,
