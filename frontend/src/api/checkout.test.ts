@@ -136,7 +136,6 @@ describe('fetchCheckoutHistory', () => {
     expect(hasSignedTxHash(result[2])).toBe(false);
   });
 });
-
 describe('hasSignedTxHash', () => {
   it('is false for undefined, null, and whitespace-only txHash', () => {
     expect(hasSignedTxHash({ txHash: undefined })).toBe(false);

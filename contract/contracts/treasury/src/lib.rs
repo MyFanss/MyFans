@@ -231,7 +231,7 @@ mod test {
         env.mock_auths(&[MockAuth {
             address: &admin,
             invoke: &MockAuthInvoke {
-                contract: &client.address,
+                contract: &env.current_contract_address(),
                 fn_name: "initialize",
                 args: (admin.clone(),).into_val(&env),
                 sub_invokes: &[],
@@ -239,6 +239,14 @@ mod test {
         }]);
         let res = client.try_initialize(&admin);
         assert_eq!(res, Err(Ok(TreasuryError::AlreadyInitialized)));
+    }
+
+    #[test]
+    fn is_paused_reflects_pause_flag() {
+        let (env, client, admin) = setup();
+
+        // Freshly initialized treasury is not paused.
+        assert!(!client.is_paused());
     }
 
     #[test]
@@ -327,6 +335,19 @@ mod test {
             },
         }]);
         client.set_paused(&true);
+        assert!(client.is_paused());
+
+        env.mock_auths(&[MockAuth {
+            address: &admin,
+            invoke: &MockAuthInvoke {
+                contract: &client.address,
+                fn_name: "set_paused",
+                args: (false,).into_val(&env),
+                sub_invokes: &[],
+            },
+        }]);
+        client.set_paused(&false);
+        assert!(!client.is_paused());
 
         env.mock_auths(&[MockAuth {
             address: &admin,
