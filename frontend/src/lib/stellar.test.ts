@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest';
-import { Networks } from '@stellar/stellar-sdk';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { Networks, TransactionBuilder } from '@stellar/stellar-sdk';
 import {
   DEFAULT_NETWORK_PASSPHRASE,
   resolveNetworkPassphrase,
+  buildSubscriptionTx,
 } from './stellar';
 
 describe('resolveNetworkPassphrase', () => {
@@ -21,5 +22,38 @@ describe('resolveNetworkPassphrase', () => {
     expect(() => resolveNetworkPassphrase('Not A Real Network')).toThrow(
       /Unknown network passphrase/,
     );
+  });
+});
+
+describe('buildSubscriptionTx', () => {
+  const source = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
+  const contractId = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('builds an unsigned transaction invoking subscribe on the subscription contract', () => {
+    const xdr = buildSubscriptionTx({
+      source,
+      contractId,
+      subscriber: source,
+      creator: source,
+      planId: 1,
+      networkPassphrase: Networks.TESTNET,
+    });
+
+    expect(typeof xdr).toBe('string');
+    expect(xdr.length).toBeGreaterThan(0);
+
+    const tx = TransactionBuilder.fromXDR(xdr, Networks.TESTNET);
+    expect(tx.signatures).toHaveLength(0);
+
+    const op = tx.operations[0];
+    expect(op.type).toBe('invokeHostFunction');
+    const invoke = op as unknown as {
+      func: { invokeContractFunction: () => { fnName: () => { toString: () => string } } };
+    };
+    expect(invoke.func.invokeContractFunction().fnName().toString()).toBe('subscribe');
   });
 });
