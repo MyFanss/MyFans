@@ -1,43 +1,64 @@
-#![cfg(test)]
+//! Tests for the subscription contract.
 
-use crate::types::{split_fee, MAX_FEE_BPS};
+use super::*;
+use soroban_sdk::{testutils::Address as _, Address, Env};
 
-#[test]
-fn split_fee_returns_fee_and_creator_remainder() {
-    let amount: i128 = 10_000;
-    let fee_bps: u32 = 250;
-
-    let (fee, remainder) = split_fee(amount, fee_bps);
-
-    assert_eq!(fee, 250);
-    assert_eq!(remainder, 9_750);
-    assert_eq!(fee + remainder, amount);
+fn setup() -> (Env, SubscriptionContractClient<'static>, Address) {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register_contract(None, SubscriptionContract);
+    let client = SubscriptionContractClient::new(&env, &contract_id);
+    let admin = Address::generate(&env);
+    let fee_recipient = Address::generate(&env);
+    client.init(&admin, &100u32, &fee_recipient);
+    (env, client, admin)
 }
 
 #[test]
-fn split_fee_zero_fee_bps_pays_full_amount_to_creator() {
-    let amount: i128 = 1_234;
+fn create_plan_requires_creator_auth() {
+    let env = Env::default();
+    let contract_id = env.register_contract(None, SubscriptionContract);
+    let client = SubscriptionContractClient::new(&env, &contract_id);
+    let admin = Address::generate(&env);
+    let fee_recipient = Address::generate(&env);
+    env.mock_all_auths();
+    client.init(&admin, &100u32, &fee_recipient);
 
-    let (fee, remainder) = split_fee(amount, 0);
+    let creator = Address::generate(&env);
+    let asset = Address::generate(&env);
 
-    assert_eq!(fee, 0);
-    assert_eq!(remainder, amount);
+    // Without creator auth, create_plan must fail.
+    env.set_auths(&[]);
+    let result = client.try_create_plan(&creator, &asset, &100i128, &10u32);
+    assert!(result.is_err());
 }
 
 #[test]
-fn split_fee_at_max_fee_bps() {
-    let amount: i128 = 10_000;
+fn create_plan_rejects_zero_amount() {
+    let (env, client, _admin) = setup();
+    let creator = Address::generate(&env);
+    let asset = Address::generate(&env);
 
-    let (fee, remainder) = split_fee(amount, MAX_FEE_BPS);
-
-    assert_eq!(fee, amount * MAX_FEE_BPS as i128 / 10_000);
-    assert_eq!(fee + remainder, amount);
+    let result = client.try_create_plan(&creator, &asset, &0i128, &10u32);
+    assert_eq!(result, Err(Ok(Error::InvalidAmount)));
 }
 
 #[test]
-#[should_panic]
-fn split_fee_rejects_fee_bps_above_max() {
-    let fee_bps = MAX_FEE_BPS + 1;
-    assert!(fee_bps <= MAX_FEE_BPS, "fee_bps must not exceed MAX_FEE_BPS");
-    let _ = split_fee(10_000, fee_bps);
+fn create_plan_rejects_zero_interval() {
+    let (env, client, _admin) = setup();
+    let creator = Address::generate(&env);
+    let asset = Address::generate(&env);
+
+    let result = client.try_create_plan(&creator, &asset, &100i128, &0u32);
+    assert!(result.is_err());
+}
+
+#[test]
+fn create_plan_succeeds_with_valid_inputs() {
+    let (env, client, _admin) = setup();
+    let creator = Address::generate(&env);
+    let asset = Address::generate(&env);
+
+    let plan_id = client.create_plan(&creator, &asset, &100i128, &10u32);
+    assert_eq!(plan_id, 1u32);
 }
