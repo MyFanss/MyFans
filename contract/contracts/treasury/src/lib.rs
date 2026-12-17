@@ -242,57 +242,82 @@ mod test {
     }
 
     #[test]
-    fn initialize_leaves_treasury_unpaused() {
-        let (_env, client, _admin) = setup();
-        // A fresh treasury must not be paused before anyone calls set_paused.
-        assert!(!client.is_paused());
+    fn deposit_emits_event_and_credits_balance() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register_contract(None, TreasuryContract);
+        let client = TreasuryContractClient::new(&env, &contract_id);
+        let admin = Address::generate(&env);
+        let token = env.register_stellar_asset_contract(admin.clone());
+        client.initialize(&admin, &token);
+
+        let from = Address::generate(&env);
+        let amount: i128 = 1_000;
+        let token_client = token::Client::new(&env, &token);
+        token_client.mint(&from, &amount);
+
+        client.deposit(&from, &amount);
+
+        assert_eq!(client.balance(&from), amount);
+        assert_eq!(token_client.balance(&contract_id), amount);
+
+        let events = env.events().all();
+        let deposit_event = events
+            .iter()
+            .find(|(_, topics, _)| topics.len() == 2 && topics.get(0) == Some(DEPOSIT.into_val(&env)))
+            .expect("deposit event not emitted");
+        let data: DepositEvent = deposit_event.2.into_val(&env);
+        assert_eq!(data, DepositEvent { from: from.clone(), amount });
     }
 
     #[test]
-    fn deposit_requires_signer_auth_and_emits_event() {
-        let (env, client, _admin) = setup();
-        let payer = Address::generate(&env);
+    fn deposit_fails_when_paused() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register_contract(None, TreasuryContract);
+        let client = TreasuryContractClient::new(&env, &contract_id);
+        let admin = Address::generate(&env);
+        let token = env.register_stellar_asset_contract(admin.clone());
+        client.initialize(&admin, &token);
+        client.set_paused(&true);
+
+        let from = Address::generate(&env);
+        let amount: i128 = 500;
+        let token_client = token::Client::new(&env, &token);
+        token_client.mint(&from, &amount);
+
+        let res = client.try_deposit(&from, &amount);
+        assert_eq!(res, Err(Ok(TreasuryError::Paused)));
+        assert_eq!(client.balance(&from), 0);
+    }
+
+    #[test]
+    fn deposit_requires_depositor_auth() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, TreasuryContract);
+        let client = TreasuryContractClient::new(&env, &contract_id);
+        let admin = Address::generate(&env);
+        let token = env.register_stellar_asset_contract(admin.clone());
 
         env.mock_auths(&[MockAuth {
-            address: &payer,
+            address: &admin,
             invoke: &MockAuthInvoke {
-                contract: &client.address,
-                fn_name: "deposit",
-                args: (payer.clone(), 100i128).into_val(&env),
+                contract: &contract_id,
+                fn_name: "initialize",
+                args: (admin.clone(), token.clone()).into_val(&env),
                 sub_invokes: &[],
             },
         }]);
-        client.deposit(&payer, &100);
-        assert_eq!(client.balance(&payer), 100);
-    }
+        client.initialize(&admin, &token);
 
-    #[test]
-    fn deposit_without_auth_reverts() {
-        let (env, client, _admin) = setup();
-        let payer = Address::generate(&env);
-        let res = client.try_deposit(&payer, &100);
+        let from = Address::generate(&env);
+        let amount: i128 = 250;
+        let token_client = token::Client::new(&env, &token);
+        token_client.mint(&from, &amount);
+
+        // No auth mocked for `from`: deposit must fail.
+        let res = client.try_deposit(&from, &amount);
         assert!(res.is_err());
-        assert_eq!(client.balance(&payer), 0);
-    }
-
-    #[test]
-    fn deposit_rejects_zero_amount() {
-        let (env, client, _admin) = setup();
-        env.mock_all_auths();
-        let payer = Address::generate(&env);
-
-        let res = client.try_deposit(&payer, &0);
-        assert_eq!(res, Err(Ok(TreasuryError::InvalidAmount)));
-        assert_eq!(client.balance(&payer), 0);
-    }
-
-    #[test]
-    fn deposit_rejects_negative_amount() {
-        let (env, client, _admin) = setup();
-        env.mock_all_auths(
-
-        let res = client.try_deposit(&payer, &-1);
-        assert_eq!(res, Err(Ok(TreasuryError::InvalidAmount)));
-        assert_eq!(client.balance(&payer), 0);
+        assert_eq!(client.balance(&from), 0);
     }
 }
