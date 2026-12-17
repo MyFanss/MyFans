@@ -240,29 +240,36 @@ pub enum DataKey {
 /// Split `amount` into (fee, remainder) using `fee_bps`.
 ///
 /// Returns the protocol fee routed to the treasury and the remainder paid to
-/// the creator. Callers MUST validate `fee_bps <= MAX_FEE_BPS` before use.
-pub fn split_fee(amount: i128, fee_bps: u32) -> (i128, i128) {
-    let fee = amount * (fee_bps as i128) / (BPS_DENOMINATOR as i128);
-    (fee, amount - fee)
-}
+/// the creator. Callers MUST validate `fee_bps <
 
-/// Validate `fee_bps` against `MAX_FEE_BPS` before any payment is split.
-///
-/// Returns `FeeTooHigh` when the configured fee exceeds the cap so callers can
-/// reject the payment before any token transfer occurs.
-pub fn validate_fee_bps(fee_bps: u32) -> Result<(), SubscriptionError> {
-    if fee_bps > MAX_FEE_BPS {
-        return Err(SubscriptionError::FeeTooHigh);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soroban_sdk::{symbol_short, Env};
+
+    /// `fee_updated` is documented as "Emitted by the admin fee setter".
+    ///
+    /// Pin the topic symbol so the admin fee setter's event topic cannot drift
+    /// away from the frozen `"fee"` symbol consumed by the backend poller and
+    /// the CI fixture.
+    #[test]
+    fn fee_updated_topic_is_fee() {
+        let env = Env::default();
+        let _ = &env;
+        assert_eq!(topics::fee_updated(), symbol_short!("fee"));
     }
-    Ok(())
-}
 
-/// Checked ledger addition used by renew/extend.
-///
-/// Returns `LedgerOverflow` instead of wrapping when the new expiry would
-/// exceed `u64::MAX`.
-pub fn checked_expiry(current: u64, interval: u64) -> Result<u64, SubscriptionError> {
-    current
-        .checked_add(interval)
-        .ok_or(SubscriptionError::LedgerOverflow)
+    /// The `FeeUpdatedEvent` body carries the new fee and recipient, matching
+    /// the documented admin fee setter emission.
+    #[test]
+    fn fee_updated_event_body_round_trips() {
+        let env = Env::default();
+        let recipient = Address::generate(&env);
+        let event = FeeUpdatedEvent {
+            protocol_fee_bps: 250,
+            fee_recipient: recipient.clone(),
+        };
+        assert_eq!(event.protocol_fee_bps, 250);
+        assert_eq!(event.fee_recipient, recipient);
+    }
 }

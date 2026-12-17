@@ -48,4 +48,58 @@ describe('UserContext', () => {
     expect(await screen.findByTestId('user')).toHaveTextContent('bob');
     expect(mockedFetchMe).toHaveBeenCalledTimes(2);
   });
+
+  it('refreshUser re-fetches /users/me, updates context, and resolves with the fresh user', async () => {
+    mockedFetchMe.mockResolvedValue({ id: '1', username: 'alice', email: 'a@b.com' });
+    let refreshResult: unknown;
+    function RefreshProbe() {
+      const { user, refreshUser } = useUser();
+      return (
+        <div>
+          <span data-testid="user">{user ? user.username : 'null'}</span>
+          <button
+            onClick={async () => {
+              refreshResult = await refreshUser();
+            }}
+          >
+            refresh
+          </button>
+        </div>
+      );
+    }
+    render(<UserProvider><RefreshProbe /></UserProvider>);
+    expect(await screen.findByTestId('user')).toHaveTextContent('alice');
+    const fresh = { id: '2', username: 'bob', email: 'b@c.com' };
+    mockedFetchMe.mockResolvedValue(fresh);
+    await act(async () => { screen.getByText('refresh').click(); });
+    expect(await screen.findByTestId('user')).toHaveTextContent('bob');
+    expect(mockedFetchMe).toHaveBeenCalledTimes(2);
+    expect(refreshResult).toEqual(fresh);
+  });
+
+  it('refreshUser resolves with null on failure/unauthenticated', async () => {
+    mockedFetchMe.mockResolvedValue({ id: '1', username: 'alice', email: 'a@b.com' });
+    let refreshResult: unknown = 'unset';
+    function RefreshProbe() {
+      const { user, refreshUser } = useUser();
+      return (
+        <div>
+          <span data-testid="user">{user ? user.username : 'null'}</span>
+          <button
+            onClick={async () => {
+              refreshResult = await refreshUser();
+            }}
+          >
+            refresh
+          </button>
+        </div>
+      );
+    }
+    render(<UserProvider><RefreshProbe /></UserProvider>);
+    expect(await screen.findByTestId('user')).toHaveTextContent('alice');
+    mockedFetchMe.mockRejectedValue(new Error('unauthorized'));
+    await act(async () => { screen.getByText('refresh').click(); });
+    expect(await screen.findByTestId('user')).toHaveTextContent('null');
+    expect(refreshResult).toBeNull();
+  });
 });

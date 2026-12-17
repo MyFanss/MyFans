@@ -23,6 +23,15 @@ describe('Transactions.tsx', () => {
     expect(explorerUrl('futurenet', 'h1')).toBe('https://stellar.expert/explorer/futurenet/tx/h1');
   });
 
+  it('explorerUrl returns null for pending entries without a real hash', () => {
+    expect(explorerUrl('testnet', null)).toBeNull();
+    expect(explorerUrl('testnet', undefined)).toBeNull();
+    expect(explorerUrl('testnet', '')).toBeNull();
+    expect(explorerUrl('testnet', 'pending')).toBeNull();
+    expect(explorerUrl('testnet', 'TBD')).toBeNull();
+    expect(explorerUrl('testnet', 'abc')).toBeNull();
+  });
+
   it('renders real-hash anchor and hashless pending span', async () => {
     const hash = 'a'.repeat(64);
     vi.mocked(fetchCheckoutHistory).mockResolvedValueOnce([
