@@ -266,3 +266,6 @@ Ass
 
 <!-- handsoff-issue-1944 -->
 - #1944: frontend/lib/api-client.ts: add unit tests for request/get/post, error envelope, and 204 handling
+
+<!-- handsoff-issue-2334 -->
+- #2334: Hold subscribe in contract/contracts/subscription/src/lib.rs to its documented behavior
