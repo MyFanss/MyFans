@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { updateSpendingCap } from './settings-api';
+import { updateSpendingCap, deleteAccount } from './settings-api';
 import { apiFetch } from './api';
 
 vi.mock('./api', () => ({
@@ -38,5 +38,28 @@ describe('updateSpendingCap', () => {
     expect(apiFetch).toHaveBeenCalledTimes(1);
     const [path] = vi.mocked(apiFetch).mock.calls[0];
     expect(path).toBe('/settings/spending-cap');
+  });
+});
+
+describe('deleteAccount', () => {
+  beforeEach(() => {
+    vi.mocked(apiFetch).mockReset();
+    vi.mocked(apiFetch).mockResolvedValue({} as never);
+  });
+
+  it('sends a DELETE request through apiFetch so CSRF is attached automatically', async () => {
+    await deleteAccount();
+
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+    const [path, init] = vi.mocked(apiFetch).mock.calls[0];
+    expect(path).toBe('/settings/account');
+    expect(init?.method).toBe('DELETE');
+  });
+
+  it('propagates errors from the request to the caller', async () => {
+    const error = new Error('account deletion failed');
+    vi.mocked(apiFetch).mockRejectedValueOnce(error);
+
+    await expect(deleteAccount()).rejects.toThrow('account deletion failed');
   });
 });
