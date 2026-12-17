@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { deleteAccount, fetchMe, fetchProfile, updateProfile } from './users-api';
+import { deleteAccount, fetchMe, fetchProfile, persistRole, updateProfile } from './users-api';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
 
@@ -147,6 +147,60 @@ describe('users-api', () => {
       );
 
       await expect(deleteAccount('token-123')).rejects.toThrow();
+    });
+  });
+
+  describe('persistRole', () => {
+    it('maps creator to is_creator: true', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ id: 'u1', role: 'creator' }));
+
+      await persistRole('token-123', 'creator');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [, init] = fetchMock.mock.calls[0];
+      const body = JSON.parse(String(init?.body));
+      expect(body).toMatchObject({ is_creator: true });
+    });
+
+    it('maps fan to is_creator: false', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ id: 'u1', role: 'fan' }));
+
+      await persistRole('token-123', 'fan');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [, init] = fetchMock.mock.calls[0];
+      const body = JSON.parse(String(init?.body));
+      expect(body).toMatchObject({ is_creator: false });
+    });
+
+    it('maps both to is_creator: true', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ id: 'u1', role: 'creator' }));
+
+      await persistRole('token-123', 'both');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [, init] = fetchMock.mock.calls[0];
+      const body = JSON.parse(String(init?.body));
+      expect(body).toMatchObject({ is_creator: true });
+    });
+
+    it('never sends an admin flag', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ id: 'u1', role: 'creator' }));
+
+      await persistRole('token-123', 'creator');
+
+      const [, init] = fetchMock.mock.calls[0];
+      const body = JSON.parse(String(init?.body));
+      expect(body).not.toHaveProperty('is_admin');
+      expect(body).not.toHaveProperty('role');
+    });
+
+    it('surfaces a non-ok response as an error', async () => {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ message: 'forbidden' }, { status: 403 }),
+      );
+
+      await expect(persistRole('token-123', 'creator')).rejects.toThrow();
     });
   });
 });
