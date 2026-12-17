@@ -97,6 +97,18 @@ describe('freighter network guard', () => {
   });
 
   describe('signTransaction', () => {
+    it('signs an unsigned transaction XDR through Freighter after the network guard passes', async () => {
+      getNetworkMock.mockResolvedValue({ networkPassphrase: EXPECTED_PASSPHRASE });
+      signTransactionMock.mockResolvedValue('signed-xdr');
+
+      await expect(signTransaction('unsigned-xdr', EXPECTED_PASSPHRASE)).resolves.toBe('signed-xdr');
+      expect(getNetworkMock).toHaveBeenCalledTimes(1);
+      expect(signTransactionMock).toHaveBeenCalledTimes(1);
+      expect(signTransactionMock).toHaveBeenCalledWith('unsigned-xdr', {
+        networkPassphrase: EXPECTED_PASSPHRASE,
+      });
+    });
+
     it('throws NETWORK_MISMATCH and does not call the Freighter signer on a mismatch', async () => {
       getNetworkMock.mockResolvedValue({ networkPassphrase: OTHER_PASSPHRASE });
 
