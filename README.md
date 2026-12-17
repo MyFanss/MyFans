@@ -272,3 +272,6 @@ Ass
 
 <!-- handsoff-issue-2335 -->
 - #2335: Hold renew in contract/contracts/subscription/src/lib.rs to its documented behavior
+
+<!-- handsoff-issue-2336 -->
+- #2336: Hold cancel in contract/contracts/subscription/src/lib.rs to its documented behavior
