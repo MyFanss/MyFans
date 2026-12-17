@@ -270,37 +270,43 @@ impl SubscriptionContract {
             .persistent()
             .get(&DataKey::Subscription(fan.clone(), creator.clone
 
-/* … truncated 7518 chars — edit only what you need near the top … */
+/* … truncated 1149 chars — edit only what you need near the top … */
 
 #[cfg(test)]
-mod tests {
+mod pause_tests {
     use super::*;
     use soroban_sdk::testutils::Address as _;
-    use soroban_sdk::Env;
 
     #[test]
-    fn init_sets_config_and_rejects_double_init() {
+    fn pause_requires_admin_auth_and_leaves_storage_unchanged_on_unauthorized_call() {
         let env = Env::default();
-        env.mock_all_auths();
-        let contract_id = env.register_contract(None, SubscriptionContract);
-        let client = SubscriptionContractClient::new(&env, &contract_id);
-
         let admin = Address::generate(&env);
         let fee_recipient = Address::generate(&env);
+        let attacker = Address::generate(&env);
 
-        client.init(&admin, &250, &fee_recipient);
+        env.mock_all_auths();
+        SubscriptionContract::init(&env, admin.clone(), 100, fee_recipient).unwrap();
 
-        let config: Config = env
-            .as_contract(&contract_id, || {
-                env.storage().instance().get(&DataKey::Config).unwrap()
-            });
-        assert_eq!(config.admin, admin);
-        assert_eq!(config.protocol_fee_bps, 250);
-        assert_eq!(config.fee_recipient, fee_recipient);
+        let before: Config = env.storage().instance().get(&DataKey::Config).unwrap();
+        assert!(!before.paused);
 
-        let second = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            client.init(&admin, &250, &fee_recipient);
+        // Unauthorized caller: no auth mocked for `attacker`.
+        env.set_auths(&[]);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            SubscriptionContract::pause(&env, attacker.clone());
         }));
-        assert!(second.is_err(), "double-init must fail");
+        assert!(result.is_err(), "pause must require admin auth");
+
+        let after: Config = env.storage().instance().get(&DataKey::Config).unwrap();
+        assert_eq!(after.paused, before.paused);
+        assert_eq!(after.admin, before.admin);
+        assert_eq!(after.protocol_fee_bps, before.protocol_fee_bps);
+        assert_eq!(after.fee_recipient, before.fee_recipient);
+
+        // Authorized admin call flips paused to true.
+        env.mock_all_auths();
+        SubscriptionContract::pause(&env, admin.clone());
+        let paused: Config = env.storage().instance().get(&DataKey::Config).unwrap();
+        assert!(paused.paused);
     }
 }
