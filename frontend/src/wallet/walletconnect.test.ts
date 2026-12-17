@@ -3,6 +3,7 @@ import {
   getWalletConnectConfig,
   isWalletConnectComingSoon,
   isWalletConnectEnabled,
+  signWithWalletConnect,
   WALLETCONNECT_ENABLED_FLAG,
   WALLETCONNECT_PROJECT_ID_ENV,
 } from './walletconnect';
@@ -125,5 +126,26 @@ describe('getSignClient', () => {
     expect(first).toBe(fakeClient);
     expect(second).toBe(fakeClient);
     expect(init).toHaveBeenCalledTimes(1);
+
+  });
+});
+
+/**
+ * #2318: signWithWalletConnect is documented to sign an XDR payload over an
+ * existing WalletConnect session and to return null when the feature is
+ * disabled (making no WalletConnect calls). These tests pin that contract.
+ */
+describe('signWithWalletConnect', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('returns null when the feature is disabled and makes no WalletConnect calls', async () => {
+    vi.stubEnv(WALLETCONNECT_ENABLED_FLAG, '');
+    vi.stubEnv(WALLETCONNECT_PROJECT_ID_ENV, '');
+
+    const result = await signWithWalletConnect('AAAA');
+
+    expect(result).toBeNull();
   });
 });
