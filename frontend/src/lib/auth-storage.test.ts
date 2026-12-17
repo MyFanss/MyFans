@@ -130,4 +130,47 @@ describe('auth-storage', () => {
 
     expect(window.localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
   });
+
+  it('removes the auth token from both localStorage and the cookie on sign-out (#2291)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    window.localStorage.setItem(AUTH_TOKEN_KEY, 'token-to-clear');
+
+    const cookieSetter = vi.fn();
+
+    // The `cookie` accessor is defined somewhere on document's prototype
+    // chain (exactly where varies by DOM implementation); walk up to find
+    // it so this test doesn't assume a specific prototype.
+    let owner: object | null = document;
+    let originalCookieDescriptor: PropertyDescriptor | undefined;
+    while (owner) {
+      originalCookieDescriptor = Object.getOwnPropertyDescriptor(owner, 'cookie');
+      if (originalCookieDescriptor) break;
+      owner = Object.getPrototypeOf(owner);
+    }
+    owner ??= document;
+
+    Object.defineProperty(owner, 'cookie', {
+      configurable: true,
+      get: () => '',
+      set: cookieSetter,
+    });
+
+    try {
+      await clearAuthToken();
+
+      // Documented behavior: remove the auth token from both localStorage and the cookie.
+      expect(window.localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+      expect(cookieSetter).toHaveBeenCalled();
+      const written = cookieSetter.mock.calls[0][0] as string;
+      expect(written).toContain(`${AUTH_TOKEN_KEY}=`);
+      expect(written).toContain('Max-Age=0');
+    } finally {
+      if (originalCookieDescriptor) {
+        Object.defineProperty(owner, 'cookie', originalCookieDescriptor);
+      } else {
+        // @ts-expect-error restoring a property we only partially know the shape of
+        delete owner.cookie;
+      }
+    }
+  });
 });
