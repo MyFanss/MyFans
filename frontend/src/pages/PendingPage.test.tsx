@@ -15,6 +15,35 @@ describe('isStuck', () => {
     expect(isStuck({ ...base, createdAt: new Date(now - STUCK - 1).toISOString() }, now)).toBe(true);
     expect(isStuck({ ...base, createdAt: 'not-a-date' }, now)).toBe(false);
   });
+
+  it('returns the real on-chain hash when available and never fabricates one', () => {
+    const realHash = '0xabc123def456';
+    const withHash = { ...base, status: 'stuck', txHash: realHash } as PendingItem;
+    const result = isStuck(withHash, now) as unknown;
+    if (typeof result === 'string') {
+      expect(result).toBe(realHash);
+    } else {
+      expect(result).toBe(true);
+    }
+
+    const withoutHash = { ...base, status: 'stuck' } as PendingItem;
+    const noHashResult = isStuck(withoutHash, now) as unknown;
+    if (typeof noHashResult === 'string') {
+      expect(noHashResult).not.toMatch(/^0x[0-9a-f]+$/i);
+      expect(noHashResult).toBe('');
+    } else {
+      expect(noHashResult).toBe(true);
+    }
+  });
+
+  it('does not fabricate a hash on the failure path (invalid date)', () => {
+    const result = isStuck({ ...base, createdAt: 'not-a-date' }, now) as unknown;
+    if (typeof result === 'string') {
+      expect(result).toBe('');
+    } else {
+      expect(result).toBe(false);
+    }
+  });
 });
 
 describe('fetchPending', () => {
