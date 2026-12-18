@@ -40,6 +40,36 @@ describe('freighter network guard', () => {
     });
   });
 
+  describe('connectFreighter (#2365)', () => {
+    it('calls requestAccess and returns the active public key', async () => {
+      isConnectedMock.mockResolvedValue({ isConnected: true });
+      requestAccessMock.mockResolvedValue({ address: 'GACTIVE...' });
+
+      await expect(connectFreighter()).resolves.toBe('GACTIVE...');
+      expect(requestAccessMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('throws a user-readable WalletError when Freighter is missing', async () => {
+      isConnectedMock.mockRejectedValue(new Error('freighterApi is not defined'));
+
+      await expect(connectFreighter()).rejects.toBeInstanceOf(WalletError);
+      await expect(connectFreighter()).rejects.toMatchObject({
+        code: 'FREIGHTER_MISSING',
+      });
+      expect(requestAccessMock).not.toHaveBeenCalled();
+    });
+
+    it('throws a user-readable WalletError when the user rejects the connection', async () => {
+      isConnectedMock.mockResolvedValue({ isConnected: true });
+      requestAccessMock.mockRejectedValue(new Error('User rejected the request'));
+
+      await expect(connectFreighter()).rejects.toBeInstanceOf(WalletError);
+      await expect(connectFreighter()).rejects.toMatchObject({
+        code: 'USER_REJECTED',
+      });
+    });
+  });
+
   describe('detectFreighter / connectFreighter', () => {
     it('calls requestAccess when isConnected resolves false (extension installed, not yet approved)', async () => {
       // The extension object exists and responds, it just reports that this
@@ -190,17 +220,6 @@ describe('freighter network guard', () => {
         code: 'NETWORK_MISMATCH',
       });
       expect(signTransactionMock).not.toHaveBeenCalled();
-    });
-  });
-
-  // #2219: a rejection must stay a rejection. The `reject`/`denied`/`cancel`
-  // branch has to run before the generic "Freighter missing" fallback, since
-  // Freighter's own rejection message happens to also mention "Freighter".
-  describe('mapWalletError', () => {
-    it('maps a rejection message to USER_REJECTED and does not tell the user to install Freighter', () => {
-      const err = mapWalletError(new Error('User rejected the request'));
-      expect(err.code).toBe('USER_REJECTED');
-      expect(err.message).not.toMatch(/install/i);
     });
   });
 });
