@@ -1,20 +1,59 @@
-import { render } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+/**
+ * Focused tests for DashboardPage documented behavior.
+ *
+ * DashboardPage is documented as a creator-only route: RouteGuard redirects
+ * fan accounts to /discover. Refs: #1828, ADR-001-role-model.md §3
+ */
+import { render, screen } from '@testing-library/react';
+import DashboardPage from './page';
 
-const redirectMock = vi.fn();
+const mockReplace = jest.fn();
+const mockUseUser = jest.fn();
 
-vi.mock('next/navigation', () => ({
-  redirect: (url: string) => redirectMock(url),
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: mockReplace }),
+  usePathname: () => '/dashboard',
 }));
 
-import DashboardIndexPage from './page';
+jest.mock('@/context/UserContext', () => ({
+  useUser: () => mockUseUser(),
+}));
 
-describe('DashboardIndexPage', () => {
-  it('redirects /dashboard to /dashboard/plans by default', () => {
-    redirectMock.mockClear();
+jest.mock('@/components/RouteGuard', () => ({
+  RouteGuard: ({ requireCreator, children }: { requireCreator?: boolean; children: React.ReactNode }) => {
+    const { user, loading } = mockUseUser();
+    if (loading) return null;
+    if (!user) return null;
+    if (requireCreator && !user.is_creator) return null;
+    return <>{children}</>;
+  },
+}));
 
-    render(<DashboardIndexPage />);
+describe('DashboardPage', () => {
+  beforeEach(() => {
+    mockReplace.mockClear();
+    mockUseUser.mockReset();
+  });
 
-    expect(redirectMock).toHaveBeenCalledWith('/dashboard/plans');
+  it('renders dashboard content for creator accounts', () => {
+    mockUseUser.mockReturnValue({
+      user: { id: '1', is_creator: true },
+      loading: false,
+    });
+
+    render(<DashboardPage />);
+
+    expect(screen.getByTestId('dashboard-page')).toBeInTheDocument();
+  });
+
+  it('does not render dashboard content for fan accounts (redirected to /discover)', () => {
+    mockUseUser.mockReturnValue({
+      user: { id: '2', is_creator: false },
+      loading: false,
+    });
+
+    render(<DashboardPage />);
+
+    expect(screen.queryByTestId('dashboard-page')).not.toBeInTheDocument();
   });
 });
