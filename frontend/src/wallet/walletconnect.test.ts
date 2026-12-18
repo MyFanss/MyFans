@@ -50,6 +50,23 @@ describe('getWalletConnectConfig', () => {
   });
 });
 
+/**
+ * #2358: isWalletConnectEnabled is documented as true when WalletConnect is
+ * enabled via the feature flag. These tests pin that contract, including the
+ * disabled path.
+ */
+describe('isWalletConnectEnabled', () => {
+  it('returns true when WalletConnect is enabled via the feature flag', () => {
+    const env = { [WALLETCONNECT_ENABLED_FLAG]: 'true' };
+    expect(isWalletConnectEnabled(env)).toBe(true);
+  });
+
+  it('returns false when the feature flag is off', () => {
+    expect(isWalletConnectEnabled({})).toBe(false);
+    expect(isWalletConnectEnabled({ [WALLETCONNECT_ENABLED_FLAG]: 'false' })).toBe(false);
+  });
+});
+
 describe('isWalletConnectEnabled / isWalletConnectComingSoon', () => {
   it('coming soon is true when the flag is off', () => {
     const env = {};
