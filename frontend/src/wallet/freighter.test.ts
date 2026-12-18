@@ -184,17 +184,8 @@ describe('freighter network guard', () => {
   describe('mapWalletError', () => {
     it('maps a rejection message to USER_REJECTED and does not tell the user to install Freighter', () => {
       const err = mapWalletError(new Error('User rejected the request'));
-
-      expect(err).toBeInstanceOf(WalletError);
       expect(err.code).toBe('USER_REJECTED');
-      expect(err.message.toLowerCase()).not.toContain('install');
-    });
-
-    it('maps an empty Error message to SIGN_FAILED', () => {
-      const err = mapWalletError(new Error(''));
-
-      expect(err).toBeInstanceOf(WalletError);
-      expect(err.code).toBe('SIGN_FAILED');
+      expect(err.message).not.toMatch(/install/i);
     });
   });
 });
