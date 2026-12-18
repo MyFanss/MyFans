@@ -67,6 +67,29 @@ describe('isWalletConnectEnabled', () => {
   });
 });
 
+/**
+ * #2359: isWalletConnectComingSoon is documented as the inverse of the
+ * feature flag: true when WalletConnect is disabled (so the UI shows the
+ * "Coming soon" fallback), false when it is enabled.
+ */
+describe('isWalletConnectComingSoon', () => {
+  it('returns true when the WalletConnect feature flag is disabled', () => {
+    expect(isWalletConnectComingSoon({})).toBe(true);
+    expect(isWalletConnectComingSoon({ [WALLETCONNECT_ENABLED_FLAG]: 'false' })).toBe(true);
+  });
+
+  it('returns false when the WalletConnect feature flag is enabled', () => {
+    expect(isWalletConnectComingSoon({ [WALLETCONNECT_ENABLED_FLAG]: 'true' })).toBe(false);
+  });
+
+  it('is the inverse of isWalletConnectEnabled', () => {
+    const off = {};
+    const on = { [WALLETCONNECT_ENABLED_FLAG]: 'true' };
+    expect(isWalletConnectComingSoon(off)).toBe(!isWalletConnectEnabled(off));
+    expect(isWalletConnectComingSoon(on)).toBe(!isWalletConnectEnabled(on));
+  });
+});
+
 describe('isWalletConnectEnabled / isWalletConnectComingSoon', () => {
   it('coming soon is true when the flag is off', () => {
     const env = {};
