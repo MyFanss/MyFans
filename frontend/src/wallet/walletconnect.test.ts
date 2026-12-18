@@ -3,6 +3,7 @@ import {
   getWalletConnectConfig,
   isWalletConnectComingSoon,
   isWalletConnectEnabled,
+  requireWalletConnectProjectId,
   signWithWalletConnect,
   WALLETCONNECT_ENABLED_FLAG,
   WALLETCONNECT_PROJECT_ID_ENV,
@@ -106,6 +107,31 @@ describe('isWalletConnectEnabled / isWalletConnectComingSoon', () => {
   it('coming soon stays true for a non-"true" value such as "yes" or "1"', () => {
     expect(isWalletConnectComingSoon({ [WALLETCONNECT_ENABLED_FLAG]: 'yes' })).toBe(true);
     expect(isWalletConnectComingSoon({ [WALLETCONNECT_ENABLED_FLAG]: '1' })).toBe(true);
+  });
+});
+
+/**
+ * #2360: requireWalletConnectProjectId is documented to assert that
+ * WalletConnect is enabled and configured, throwing a clear error when the
+ * flag is on but the project id is missing, and returning the project id.
+ */
+describe('requireWalletConnectProjectId', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('returns the project id when WalletConnect is enabled and configured', () => {
+    vi.stubEnv(WALLETCONNECT_ENABLED_FLAG, 'true');
+    vi.stubEnv(WALLETCONNECT_PROJECT_ID_ENV, 'proj-123');
+
+    expect(requireWalletConnectProjectId()).toBe('proj-123');
+  });
+
+  it('throws a clear error when the flag is on but the project id is missing', () => {
+    vi.stubEnv(WALLETCONNECT_ENABLED_FLAG, 'true');
+    vi.stubEnv(WALLETCONNECT_PROJECT_ID_ENV, '');
+
+    expect(() => requireWalletConnectProjectId()).toThrow();
   });
 });
 
