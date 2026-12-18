@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  connectWalletConnect,
   getWalletConnectConfig,
   isWalletConnectComingSoon,
   isWalletConnectEnabled,
@@ -213,5 +214,41 @@ describe('signWithWalletConnect', () => {
     const result = await signWithWalletConnect('AAAA');
 
     expect(result).toBeNull();
+  });
+});
+
+/**
+ * #2361: connectWalletConnect is documented to connect a WalletConnect session
+ * for the Stellar namespace and to return null when the feature is disabled
+ * (making no WalletConnect calls). These tests pin that contract.
+ */
+describe('connectWalletConnect', () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    vi.resetModules();
+    process.env = { ...originalEnv };
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    vi.doUnmock('@walletconnect/sign-client');
+    vi.resetModules();
+  });
+
+  it('returns null and makes no WalletConnect calls when the feature is disabled', async () => {
+    delete process.env[WALLETCONNECT_ENABLED_FLAG];
+    delete process.env[WALLETCONNECT_PROJECT_ID_ENV];
+
+    const signClientFactory = vi.fn();
+    vi.doMock('@walletconnect/sign-client', () => ({
+      default: { init: signClientFactory },
+    }));
+
+    const { connectWalletConnect } = await import('./walletconnect');
+    const result = await connectWalletConnect();
+
+    expect(result).toBeNull();
+    expect(signClientFactory).not.toHaveBeenCalled();
   });
 });
