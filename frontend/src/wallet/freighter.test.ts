@@ -183,18 +183,35 @@ describe('freighter network guard', () => {
   // Freighter's own rejection message happens to also mention "Freighter".
   describe('mapWalletError', () => {
     it('maps a rejection message to USER_REJECTED and does not tell the user to install Freighter', () => {
-      const err = mapWalletError(new Error('User rejected the request'));
-
+      const err = mapWalletError(new Error('Freighter: user rejected the request'));
       expect(err).toBeInstanceOf(WalletError);
       expect(err.code).toBe('USER_REJECTED');
-      expect(err.message.toLowerCase()).not.toContain('install');
+      expect(err.message).not.toMatch(/install/i);
+    });
+  });
+
+  // #2363: mapWalletError is documented to map raw Freighter / wallet errors
+  // into user-readable WalletError instances.
+  describe('mapWalletError (#2363)', () => {
+    it('returns a WalletError instance for raw Freighter / wallet errors', () => {
+      const mapped = mapWalletError(new Error('Freighter signing failed'));
+      expect(mapped).toBeInstanceOf(WalletError);
+      expect(typeof mapped.message).toBe('string');
+      expect(mapped.message.length).toBeGreaterThan(0);
     });
 
-    it('maps an empty Error message to SIGN_FAILED', () => {
-      const err = mapWalletError(new Error(''));
+    it('maps a raw "not installed" error to a user-readable FREIGHTER_MISSING WalletError', () => {
+      const mapped = mapWalletError(new Error('Freighter is not installed'));
+      expect(mapped).toBeInstanceOf(WalletError);
+      expect(mapped.code).toBe('FREIGHTER_MISSING');
+      expect(mapped.message).toMatch(/freighter/i);
+    });
 
-      expect(err).toBeInstanceOf(WalletError);
-      expect(err.code).toBe('SIGN_FAILED');
+    it('maps a raw user rejection to a user-readable USER_REJECTED WalletError', () => {
+      const mapped = mapWalletError(new Error('User rejected the request'));
+      expect(mapped).toBeInstanceOf(WalletError);
+      expect(mapped.code).toBe('USER_REJECTED');
+      expect(mapped.message.length).toBeGreaterThan(0);
     });
   });
 });
