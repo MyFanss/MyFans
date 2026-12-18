@@ -1,13 +1,10 @@
-<<<<<<< HEAD
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { MiddlewareConsumer, Module, RequestMethod } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 import { AppController } from './app.controller';
-import { AppService } from './app.service';
 // Canonical auth/users stack. Historical duplicate stacks were removed.
 import { AuthModule } from './auth-module/auth.module';
-import { UsersModule } from './users/users.module';
 import { OpenAPIController } from './common/openapi-publish.controller';
 import { ThrottlerGuard } from './common/guards/throttler.guard';
 import { JwtAuthGuard } from './auth-module/guards/jwt-auth.guard';
@@ -16,32 +13,18 @@ import { LoggingModule } from './common/logging.module';
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
 import { LoggingMiddleware } from './common/middleware/logging.middleware';
 import { MetricsMiddleware } from './common/middleware/metrics.middleware';
-import { CreatorsModule } from './creators/creators.module';
 import { PlansModule } from './plans/plans.module';
-import { EventsModule } from './events/events.module';
-import { HealthModule } from './health/health.module';
 import { MetricsModule } from './metrics/metrics.module';
-import { NotificationsModule } from './notifications/notifications.module';
-import { SubscriptionsModule } from './subscriptions/subscriptions.module';
-import { ModerationModule } from './moderation/moderation.module';
 import { IdempotencyModule } from './idempotency/idempotency.module';
 import { IdempotencyMiddleware } from './idempotency/idempotency.middleware';
 import { FeatureFlagsModule } from './feature-flags/feature-flags.module';
-import { ReferralModule } from './referral/referral.module';
 import { CsrfModule } from './csrf/csrf.module';
-import { SocialLinksModule } from './social-link/social-links.module';
+import { SocialLinksModule } from './social-links/social-links.module';
 import { AnalyticsModule } from './analytics/analytics.module';
-import { EarningsModule } from './earnings/earnings.module';
-import { FavoritesModule } from './favorites/favorites.module';
-import { FeedModule } from './feed/feed.module';
-import { CommentsModule } from './comments/comments.module';
 import { CsrfMiddleware } from './common/middleware/csrf.middleware';
 import { CorrelationExceptionFilter } from './common/filters/correlation-exception.filter';
 import { RequestContextService } from './common/services/request-context.service';
-import { ContentModule } from './content/content.module';
 import { NetworkConfigModule } from './config/network-config.module';
-import { PostsModule } from './posts/posts.module';
-import { WebhookModule } from './webhook/webhook.module';
 
 /**
  * Routes where idempotency protection is enforced.
@@ -155,32 +138,23 @@ if (isProduction && corsCredentials && corsOrigins.includes('*')) {
     LoggingModule,
     MetricsModule,
     AuthModule,
-    UsersModule,
-    CreatorsModule,
     PlansModule,
-    EventsModule,
-    SubscriptionsModule,
-    NotificationsModule,
-    HealthModule,
-    ModerationModule,
+    // IdempotencyModule selects the shared Redis-backed IdempotencyStore when
+    // REDIS_URL is set and falls back to the in-memory store for tests. This
+    // keeps checkout confirm idempotent across instances on the money path.
     IdempotencyModule,
     FeatureFlagsModule,
-    ReferralModule,
     CsrfModule,
     SocialLinksModule,
     AnalyticsModule,
-    EarningsModule,
-    FavoritesModule,
-    FeedModule,
-    CommentsModule,
-    ContentModule,
     NetworkConfigModule,
-    PostsModule,
-    WebhookModule,
+    // WebhookModule is intentionally not imported yet: the webhook middleware
+    // implementation (backend/src/webhooks/webhook.middleware.ts) does not
+    // exist. Re-add `WebhookModule` from './webhooks/webhook.module' once it
+    // lands.
   ],
   controllers: [AppController, OpenAPIController],
   providers: [
-    AppService,
     RequestContextService,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
@@ -189,7 +163,7 @@ if (isProduction && corsCredentials && corsOrigins.includes('*')) {
   ],
 })
 export class AppModule {
-  configure(consumer: MiddlewareConsumer) {
+  configure(consumer: MiddlewareConsumer): void {
     consumer
       .apply(CorrelationIdMiddleware, LoggingMiddleware, MetricsMiddleware)
       .forRoutes('*');
@@ -201,5 +175,3 @@ export class AppModule {
     consumer.apply(CsrfMiddleware).forRoutes(...CSRF_ROUTES);
   }
 }
-=======
->>>>>>> upstream/main

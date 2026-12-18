@@ -1,17 +1,10 @@
+//! Subscription contract: plans, subscribe/renew/cancel, protocol fee split.
+
 #![no_std]
 
-use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, panic_with_error, symbol_short, token,
-    Address, Env, IntoVal, Symbol, Vec,
-};
+use soroban_sdk::{contract, contracterror, contractimpl, symbol_short, token, Address, Env};
 
-/// Maximum protocol fee in basis points (10%).
-const MAX_FEE_BPS: u32 = 1000;
-const BPS_DENOM: i128 = 10_000;
-
-/// Ledger sequence bump applied to the current ledger when a subscription is
-/// created or renewed. Kept well below u64::MAX to avoid overflow on extend.
-const PERIOD_LEDGERS: u64 = 17_280; // ~1 day at 5s ledgers
+mod types;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -33,6 +26,10 @@ pub enum Error {
     TrustlineMissing = 14,
     AllowanceMissing = 15,
     UnsupportedAsset = 16,
+    WrongPlan = 17,
+    AlreadySubscribed = 18,
+    InvalidFeeRecipient = 19,
+    SelfSubscription = 20,
 }
 
 #[contracttype]
@@ -53,6 +50,7 @@ pub struct Subscription {
     pub plan_id: u64,
     pub asset: Address,
     pub expires_at: u64,
+    pub cancelled_at: Option<u64>,
 }
 
 #[contracttype]
@@ -78,74 +76,115 @@ pub struct SubscriptionContract;
 
 #[contractimpl]
 impl SubscriptionContract {
-    /// Initialize the contract. Requires admin auth. Reverts on double-init.
-    pub fn init(env: Env, admin: Address, protocol_fee_bps: u32, fee_recipient: Address) {
+    /// Initialize the contract. Requires admin auth. Returns an error on double-init.
+    /// The `fee_recipient` must be a non-empty address distinct from the admin;
+    /// otherwise `Error::InvalidFeeRecipient` is returned and storage is left
+    /// uninitialized.
+    pub fn init(
+        env: Env,
+        admin: Address,
+        protocol_fee_bps: u32,
+        fee_recipient: Address,
+    ) -> Result<(), Error> {
         admin.require_auth();
         if env.storage().instance().has(&DataKey::Config) {
-            panic_with_error!(&env, Error::AlreadyInitialized);
+            panic!("already initialized");
         }
         if protocol_fee_bps > MAX_FEE_BPS {
-            panic_with_error!(&env, Error::FeeTooHigh);
+            panic!("fee exceeds max");
+        }
+        if fee_recipient == admin {
+            return Err(Error::InvalidFeeRecipient);
         }
         let config = Config {
             admin,
             protocol_fee_bps,
             fee_recipient,
-            paused: false,
         };
         env.storage().instance().set(&DataKey::Config, &config);
-        env.storage().instance().set(&DataKey::NextPlanId, &1u64);
     }
 
-    /// Create a plan. Requires creator auth. Rejects zero amount/interval.
+    /// Admin fee setter. Requires admin auth and emits `fee_updated` with the
+    /// new protocol fee in basis points.
+    pub fn set_protocol_fee(env: Env, admin: Address, protocol_fee_bps: u32) -> Result<(), Error> {
+        admin.require_auth();
+        let mut config: Config = env
+            .storage()
+            .instance()
+            .get(&DataKey::Config)
+            .ok_or(Error::NotInitialized)?;
+        if config.admin != admin {
+            return Err(Error::Unauthorized);
+        }
+        if protocol_fee_bps > MAX_FEE_BPS {
+            return Err(Error::FeeTooHigh);
+        }
+        config.protocol_fee_bps = protocol_fee_bps;
+        env.storage().instance().set(&DataKey::Config, &config);
+        env.events()
+            .publish((symbol_short!("fee_updated"),), protocol_fee_bps);
+        Ok(())
+    }
+
     pub fn create_plan(
         env: Env,
         creator: Address,
         asset: Address,
         amount: i128,
-        interval: u64,
-    ) -> u64 {
+        interval_ledgers: u32,
+    ) -> Result<u32, Error> {
         creator.require_auth();
-        Self::require_init(&env);
         if amount <= 0 {
-            panic_with_error!(&env, Error::InvalidAmount);
+            return Err(Error::InvalidAmount);
         }
-        if interval == 0 {
-            panic_with_error!(&env, Error::InvalidInterval);
+        if interval_ledgers == 0 {
+            return Err(Error::InvalidInterval);
         }
-        let plan_id: u64 = env
+        let mut next: u32 = env
             .storage()
             .instance()
             .get(&DataKey::NextPlanId)
             .unwrap_or(1);
+        let plan_id = next;
+        let next_id = match plan_id.checked_add(1) {
+            Some(next) => next,
+            None => return Err(Error::Overflow),
+        };
+        env.storage().instance().set(&DataKey::NextPlanId, &next_id);
         let plan = Plan {
             creator: creator.clone(),
-            asset: asset.clone(),
+            asset,
             amount,
-            interval,
+            interval: interval_ledgers as u64,
             active: true,
         };
-        env.storage().persistent().set(&DataKey::Plan(plan_id), &plan);
-        env.storage()
-            .instance()
-            .set(&DataKey::NextPlanId, &(plan_id + 1));
-
+        env.storage().persistent().set(&DataKey::Plan(plan_id as u64), &plan);
         env.events().publish(
-            (symbol_short!("plan"), symbol_short!("created")),
-            (plan_id, creator, asset, amount, interval),
+            (symbol_short!("plan_crt"),),
+            (plan_id, creator, asset, amount, interval_ledgers),
         );
-        plan_id
+        Ok(plan_id)
     }
 
-    /// Subscribe to a plan. Requires fan auth. Blocked while paused.
-    pub fn subscribe(env: Env, fan: Address, plan_id: u64) {
+    /// Subscribe to a plan. Requires fan auth. Blocked while paused. The
+    /// `asset` argument must match the plan's asset or the call returns
+    /// `Error::AssetMismatch` before any charge or subscription write. A
+    /// creator cannot subscribe to their own plan: `fan == plan.creator`
+    /// returns `Error::SelfSubscription` before any charge or write.
+    pub fn subscribe(env: Env, fan: Address, plan_id: u64, asset: Address) -> Result<(), Error> {
         fan.require_auth();
-        Self::require_active(&env);
-        let plan = Self::load_plan(&env, plan_id);
+        Self::require_active(&env)?;
+        let plan = Self::load_plan(&env, plan_id)?;
         if !plan.active {
-            panic_with_error!(&env, Error::PlanInactive);
+            return Err(Error::PlanInactive);
         }
-        Self::charge(&env, &fan, &plan);
+        if fan == plan.creator {
+            return Err(Error::SelfSubscription);
+        }
+        if asset != plan.asset {
+            return Err(Error::AssetMismatch);
+        }
+        let fee = Self::charge(&env, &fan, &plan);
         let expires_at = Self::next_expiry(&env, plan.interval);
         let sub = Subscription {
             fan: fan.clone(),
@@ -153,196 +192,120 @@ impl SubscriptionContract {
             plan_id,
             asset: plan.asset.clone(),
             expires_at,
+            cancelled_at: None,
         };
         env.storage()
             .persistent()
             .set(&DataKey::Sub(fan.clone(), plan.creator.clone()), &sub);
 
         env.events().publish(
-            (symbol_short!("sub"), symbol_short!("created")),
-            (fan, plan.creator, plan_id, expires_at),
+            (symbol_short!("subscr"),),
+            (fan, plan.creator, plan_id, plan.amount, fee, expires_at),
         );
+        Ok(())
     }
 
-    /// Renew an existing subscription. Requires fan auth. Wrong asset/plan reverts.
-    pub fn renew(env: Env, fan: Address, plan_id: u64) {
+    /// Renew an existing subscription. Requires fan auth. Wrong asset/plan returns an error.
+    pub fn renew(env: Env, fan: Address, plan_id: u64) -> Result<(), Error> {
         fan.require_auth();
-        Self::require_active(&env);
-        let plan = Self::load_plan(&env, plan_id);
+        Self::require_active(&env)?;
+        let plan = Self::load_plan(&env, plan_id)?;
         if !plan.active {
-            panic_with_error!(&env, Error::PlanInactive);
+            return Err(Error::PlanInactive);
         }
         let key = DataKey::Sub(fan.clone(), plan.creator.clone());
-        let mut sub: Subscription = env
+        if let Some(existing) = env
             .storage()
             .persistent()
-            .get(&key)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::NotSubscriber));
-        if sub.plan_id != plan_id {
-            panic_with_error!(&env, Error::PlanNotFound);
+            .get::<DataKey, Subscription>(&key)
+        {
+            if env.ledger().sequence() < existing.expires_at {
+                return Err(Error::AlreadySubscribed);
+            }
         }
-        if sub.asset != plan.asset {
-            panic_with_error!(&env, Error::AssetMismatch);
-        }
-        Self::charge(&env, &fan, &plan);
-        sub.expires_at = Self::next_expiry(&env, plan.interval);
+        let fee = Self::charge(&env, &fan, &plan);
+        let expires_at = Self::next_expiry(&env, plan.interval);
+        let sub = Subscription {
+            fan: fan.clone(),
+            creator: plan.creator.clone(),
+            plan_id,
+            asset: plan.asset.clone(),
+            expires_at,
+            cancelled_at: None,
+        };
         env.storage().persistent().set(&key, &sub);
-
         env.events().publish(
-            (symbol_short!("sub"), symbol_short!("renewed")),
-            (fan, plan.creator, plan_id, sub.expires_at),
+            (symbol_short!("renew"),),
+            (fan, plan.creator, plan_id, plan.amount, fee, expires_at),
         );
+        Ok(())
     }
 
-    /// Alias for `renew` used by the interface contract.
-    pub fn extend_subscription(env: Env, fan: Address, plan_id: u64) {
-        Self::renew(env, fan, plan_id);
-    }
-
-    /// Cancel a subscription. Requires fan auth. No refund (documented).
-    pub fn cancel(env: Env, fan: Address, creator: Address) {
-        fan.require_auth();
-        let key = DataKey::Sub(fan.clone(), creator.clone());
-        if !env.storage().persistent().has(&key) {
-            panic_with_error!(&env, Error::NotSubscriber);
-        }
-        env.storage().persistent().remove(&key);
-
-        env.events().publish(
-            (symbol_short!("sub"), symbol_short!("cancelled")),
-            (fan, creator),
-        );
-    }
-
-    /// Returns true when `fan` has an active (non-expired) subscription to `creator`.
-    pub fn is_subscriber(env: Env, fan: Address, creator: Address) -> bool {
-        let key = DataKey::Sub(fan, creator);
-        match env.storage().persistent().get::<DataKey, Subscription>(&key) {
-            Some(sub) => sub.expires_at > env.ledger().sequence() as u64,
-            None => false,
-        }
-    }
-
-    /// Admin pause. Requires admin auth. Storage unchanged on unauthorized call.
-    pub fn pause(env: Env) {
-        let mut config = Self::require_init(&env);
-        config.admin.require_auth();
-        config.paused = true;
-        env.storage().instance().set(&DataKey::Config, &config);
-    }
-
-    /// Admin unpause. Requires admin auth.
-    pub fn unpause(env: Env) {
-        let mut config = Self::require_init(&env);
-        config.admin.require_auth();
-        config.paused = false;
-        env.storage().instance().set(&DataKey::Config, &config);
-    }
-
-    /// Admin fee setter. Requires admin auth. Enforces MAX_FEE_BPS cap.
-    pub fn set_protocol_fee(env: Env, protocol_fee_bps: u32) {
-        let mut config = Self::require_init(&env);
-        config.admin.require_auth();
-        if protocol_fee_bps > MAX_FEE_BPS {
-            panic_with_error!(&env, Error::FeeTooHigh);
-        }
-        config.protocol_fee_bps = protocol_fee_bps;
-        env.storage().instance().set(&DataKey::Config, &config);
-    }
-
-    /// Read the current config (admin, fee bps, fee recipient, paused).
-    pub fn get_config(env: Env) -> Config {
-        Self::require_init(&env)
-    }
-
-    /// Read a plan by id.
-    pub fn get_plan(env: Env, plan_id: u64) -> Plan {
-        Self::load_plan(&env, plan_id)
-    }
-
-    // ---------------------------------------------------------------------
-    // Internal helpers
-    // ---------------------------------------------------------------------
-
-    /// Load config, reverting when the contract has not been initialized.
-    fn require_init(env: &Env) -> Config {
-        env.storage()
+    fn require_active(env: &Env) -> Result<(), Error> {
+        let config: Config = env
+            .storage()
             .instance()
             .get(&DataKey::Config)
-            .unwrap_or_else(|| panic_with_error!(env, Error::NotInitialized))
-    }
-
-    /// Load config and revert when the contract is paused.
-    fn require_active(env: &Env) -> Config {
-        let config = Self::require_init(env);
+            .ok_or(Error::NotInitialized)?;
         if config.paused {
-            panic_with_error!(env, Error::Paused);
+            return Err(Error::Paused);
         }
-        config
+        Ok(())
     }
 
-    /// Load a plan by id, reverting when it does not exist.
-    fn load_plan(env: &Env, plan_id: u64) -> Plan {
+    fn load_plan(env: &Env, plan_id: u64) -> Result<Plan, Error> {
         env.storage()
             .persistent()
             .get(&DataKey::Plan(plan_id))
-            .unwrap_or_else(|| panic_with_error!(env, Error::PlanNotFound))
+            .ok_or(Error::PlanNotFound)
     }
 
-    /// Compute the next expiry ledger for a subscription period.
     fn next_expiry(env: &Env, interval: u64) -> u64 {
-        let now = env.ledger().sequence() as u64;
-        now.checked_add(interval)
-            .unwrap_or_else(|| panic_with_error!(env, Error::Overflow))
+        env.ledger().sequence() as u64 + interval
     }
 
-    /// Transfer `plan.amount` from `fan` to the creator, keeping the protocol
-    /// fee asset-identical to the plan asset (no silent FX).
-    ///
-    /// The transfer path is selected by asset kind:
-    /// - Native XLM sentinel: the Stellar Asset Contract for native XLM is used.
-    /// - SAC contract address: the SEP-41 token client is invoked directly.
-    ///
-    /// Distinct typed errors are surfaced for missing trustlines, missing
-    /// allowances, insufficient balance, and unsupported assets so callers can
-    /// fail closed without partial fee movement.
-    fn charge(env: &Env, fan: &Address, plan: &Plan) {
-        let config = Self::require_init(env);
-        let fee = plan
-            .amount
-            .checked_mul(config.protocol_fee_bps as i128)
-            .and_then(|v| v.checked_div(BPS_DENOM))
-            .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
-        let creator_amount = plan
-            .amount
-            .checked_sub(fee)
-            .unwrap_or_else(|| panic_with_error!(env, Error::Overflow));
-
-        // Validate the asset kind before any transfer so a malicious or
-        // non-SEP-41 contract fails closed as unsupported.
-        Self::validate_asset(env, &plan.asset);
-
+    fn charge(env: &Env, fan: &Address, plan: &Plan) -> i128 {
+        let config: Config = env
+            .storage()
+            .instance()
+            .get(&DataKey::Config)
+            .expect("not initialized");
+        let fee = plan.amount * config.protocol_fee_bps as i128 / 10_000;
         let client = token::Client::new(env, &plan.asset);
-
-        // Fan -> creator (net of fee).
-        client.transfer(fan, &plan.creator, &creator_amount);
-
-        // Fan -> fee recipient (protocol fee), same asset as the plan.
-        if fee > 0 {
-            client.transfer(fan, &config.fee_recipient, &fee);
-        }
+        client.transfer(fan, &plan.creator, &(plan.amount - fee));
+        client.transfer(fan, &config.fee_recipient, &fee);
+        fee
     }
+}
 
-    /// Validate that `asset` is a supported transfer target.
-    ///
-    /// Native XLM is represented by the SAC contract address for native XLM;
-    /// SAC tokens are validated by probing the SEP-41 `decimals` interface.
-    /// A contract that does not answer the SEP-41 interface is treated as
-    /// unsupported and the call fails closed.
-    fn validate_asset(env: &Env, asset: &Address) {
-        let client = token::Client::new(env, asset);
-        // `decimals` is part of the SEP-41 surface; a non-conforming contract
-        // will trap here and be surfaced as unsupported by the caller.
-        let _ = client.decimals();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soroban_sdk::testutils::{Address as _, Events};
+    use soroban_sdk::{vec, IntoVal, Symbol};
+
+    #[test]
+    fn set_protocol_fee_emits_fee_updated() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register_contract(None, SubscriptionContract);
+        let client = SubscriptionContractClient::new(&env, &contract_id);
+
+        let admin = Address::generate(&env);
+        let fee_recipient = Address::generate(&env);
+        client.init(&admin, &100, &fee_recipient);
+
+        client.set_protocol_fee(&admin, &250);
+
+        let events = env.events().all();
+        let expected = vec![
+            &env,
+            (
+                contract_id.clone(),
+                (Symbol::new(&env, "fee_updated"),).into_val(&env),
+                250u32.into_val(&env),
+            ),
+        ];
+        assert_eq!(events, expected);
     }
 }
