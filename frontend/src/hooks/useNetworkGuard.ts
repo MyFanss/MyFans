@@ -39,7 +39,7 @@ export interface UseNetworkGuardOptions {
 
 const KNOWN_NETWORKS: readonly NetworkId[] = ['mainnet', 'testnet', 'futurenet'];
 
-function normalizeNetwork(value: unknown): NetworkId {
+export function normalizeNetwork(value: unknown): NetworkId {
   if (typeof value !== 'string') return 'unknown';
   const normalized = value.trim().toLowerCase();
   return (KNOWN_NETWORKS as readonly string[]).includes(normalized)
