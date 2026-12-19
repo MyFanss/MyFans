@@ -193,6 +193,7 @@ impl MyFansToken {
         env.storage().instance().get(&DataKey::Decimals).unwrap()
     }
 
+    /// Return the total supply of tokens.
     pub fn total_supply(env: Env) -> i128 {
         env.storage()
             .instance()
@@ -618,5 +619,70 @@ mod test {
         let result = client.try_mint(&alice, &0);
         assert_eq!(result, Err(Ok(TokenError::InvalidAmount)));
         assert_eq!(env.events().all().len(), 0);
+    }
+}
+
+#[cfg(test)]
+mod total_supply_contract_tests {
+    //! Documented contract of `total_supply`: "Return the total supply of
+    //! tokens." Zero after initialize; grows with mint, shrinks with burn,
+    //! unaffected by transfers and by failed operations.
+    use super::*;
+    use soroban_sdk::{testutils::Address as _, Env, String};
+
+    fn setup() -> (Env, MyFansTokenClient<'static>) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register_contract(None, MyFansToken);
+        let client = MyFansTokenClient::new(&env, &contract_id);
+        let admin = Address::generate(&env);
+        client.initialize(
+            &admin,
+            &String::from_str(&env, "MyFans"),
+            &String::from_str(&env, "MF"),
+            &7,
+        );
+        (env, client)
+    }
+
+    #[test]
+    fn total_supply_starts_at_zero() {
+        let (_env, client) = setup();
+        assert_eq!(client.total_supply(), 0);
+    }
+
+    #[test]
+    fn total_supply_tracks_mint_and_burn() {
+        let (env, client) = setup();
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+
+        client.mint(&alice, &1_000);
+        client.mint(&bob, &500);
+        assert_eq!(client.total_supply(), 1_500);
+
+        client.burn(&alice, &200);
+        assert_eq!(client.total_supply(), 1_300);
+    }
+
+    #[test]
+    fn total_supply_unchanged_by_transfer() {
+        let (env, client) = setup();
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+        client.mint(&alice, &1_000);
+
+        client.transfer(&alice, &bob, &400);
+        assert_eq!(client.total_supply(), 1_000);
+    }
+
+    #[test]
+    fn total_supply_unchanged_by_failed_burn() {
+        let (env, client) = setup();
+        let alice = Address::generate(&env);
+        client.mint(&alice, &100);
+
+        assert!(client.try_burn(&alice, &101).is_err());
+        assert_eq!(client.total_supply(), 100);
     }
 }
