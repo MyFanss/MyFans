@@ -32,6 +32,13 @@ their own connect path, so a half-wired wallet cannot silently fall through to
 the other. If no supported extension is present, the user sees a clear message
 pointing them at the install page instead of a silent failure.
 
+For Freighter, "detected" means the extension is installed and responded —
+not that this site has already been granted access. A freshly installed
+extension that has never seen this site still counts as detected, and the
+connect flow proceeds straight to `requestAccess`, which is the call that
+prompts the user for approval. Only a missing/non-responding extension is
+reported as `FREIGHTER_MISSING`.
+
 When **both** extensions are installed, the wallet the user selected in the
 connect modal is the one used for the session; the other is ignored. Switching
 wallets mid-session re-runs connect and re-checks the network guard before any
@@ -46,9 +53,11 @@ session.
 
 ### Enabling
 
-1. Set the WalletConnect feature flag to on (see `frontend/docs/FEATURE_FLAGS.md`).
-2. Provide a WalletConnect **project id** via the `WALLETCONNECT_PROJECT_ID`
-   environment variable. The project id is required whenever the flag is on.
+1. Set the WalletConnect feature flag to on by setting
+   `NEXT_PUBLIC_ENABLE_WALLETCONNECT=true` (see `frontend/docs/FEATURE_FLAGS.md`).
+2. Provide a WalletConnect **project id** via the
+   `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` environment variable. The project id
+   is required whenever the flag is on.
 3. Allow the WalletConnect relay origins in the Content-Security-Policy
    `connect-src` directive (see `frontend/docs/CSP.md`).
 
@@ -67,7 +76,7 @@ never signs on the user's behalf.
 ### Staging checklist
 
 - [ ] Feature flag on in staging only.
-- [ ] `WALLETCONNECT_PROJECT_ID` set in staging env.
+- [ ] `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` set in staging env.
 - [ ] CSP `connect-src` includes the WalletConnect relay origins.
 - [ ] Flag off in production (Coming soon shown).
 

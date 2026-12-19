@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
-import { PlansController } from './plans.controller';
+import { TypeOrmModule } from '@nestjs/typeorm';
+
+import { PlanMetadata } from './entities/plan-metadata.entity';
 import { PlansService } from './plans.service';
 
 @Module({
-  controllers: [PlansController],
+  imports: [TypeOrmModule.forFeature([PlanMetadata])],
   providers: [PlansService],
   exports: [PlansService],
 })

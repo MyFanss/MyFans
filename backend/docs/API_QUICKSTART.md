@@ -4,6 +4,8 @@ A practical guide to getting the MyFans backend API running locally, making your
 
 > **OpenAPI is the source of truth.** The committed spec at [`backend/openapi.json`](../openapi.json) is generated from the running app and drift-tested in CI. Every controller path registered in `AppModule` must either appear in the spec or be explicitly marked internal/excluded. See [OpenAPI source of truth](#13-openapi-source-of-truth) below.
 
+> **Mounted routes only.** `AppModule` only registers modules whose files exist in `backend/src`. Modules that are not implemented yet are not mounted, so their routes return `404` until the module lands and is added back to the `imports` array. See [Routes not yet mounted](#routes-not-yet-mounted) below.
+
 ---
 
 ## Table of Contents
@@ -239,21 +241,7 @@ curl -s http://localhost:3001/v1/health
 ```bash
 curl -s -X POST http://localhost:3001/v1/auth/refresh \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{"refreshToken": "<REFRESH_TOKEN>"}'
-```
-
-### Logging out
-
-```bash
-# Logout from current session
-curl -s -X POST http://localhost:3001/v1/auth/logout \
   -H "Authorization: Bearer $TOKEN"
-
-# Logout from all sessions
-curl -s -X POST http://localhost:3001/v1/auth/logout \
-  -H "Authorization: Bearer $TOKEN" \
-  -d '{"all": true}'
 ```
 
 ---
@@ -264,77 +252,143 @@ curl -s -X POST http://localhost:3001/v1/auth/logout \
 |------|-----------|-------|
 | Auth | `/v1/auth` | Challenge/verify, refresh, logout |
 | Users | `/v1/users` | Profiles, settings |
-| Subscriptions | `/v1/subscriptions` | Creator subscription tiers |
-| Payments | `/v1/payments` | Stellar/Soroban payment intents |
-| Content | `/v1/content` | Posts, media |
-| Health | `/v1/health` | Liveness and readiness probes |
+| Plans | `/v1/plans` | Creator subscription plans and metadata |
+| Subscriptions | `/v1/subscriptions` | Subscribe, cancel, renew |
+| Creators | `/v1/creators` | Creator directory and search (see below) |
+| Webhooks | `/v1/webhooks` | HMAC-signed provider callbacks |
+
+### Creators list response
+
+`GET /v1/creators` returns a page of creators. Each item uses `handle` (not `username`) for the public name.
+
+Query parameters:
+
+| Parameter | Description |
+|-----------|-------------|
+| `limit` | Page size, 1–50. Defaults to `12`. |
+| `cursor` | Pagination cursor. Accepted, but the response does not currently return a next cursor. |
+| `q` | Search term. Trimmed and capped at 100 characters. Ignored when shorter than 2 characters. |
+
+```bash
+curl -s "http://localhost:3001/v1/creators?limit=2&q=ann"
+```
+
+```json
+{
+  "creators": [
+    {
+      "id": "7f3c2a1e-0b9d-4c8e-9a51-2d6f4b8e1a10",
+      "handle": "annbuilds",
+      "displayName": "Ann Builds",
+      "avatarUrl": null,
+      "bio": "Weekly tutorials on indie game art.",
+      "subscriberCount": 128,
+      "isVerified": false
+    }
+  ],
+  "total": 1,
+  "updatedAt": "2026-08-28T00:00:00.000Z"
+}
+```
+
+- `creators` — the page of items above.
+- `total` — the number of items in this response, not the total number of creators.
+- `updatedAt` — ISO 8601 UTC time the response was built.
+
+> **Not mounted yet.** `CreatorsController` exists, but `CreatorsModule` is not in the `AppModule` imports, so `GET /v1/creators` returns `404` until it is added.
+
+### Plan metadata `asset` field
+
+The `asset` field on plan metadata accepts **either** of two forms:
+
+1. **Classic Stellar asset code** — 2 to 12 uppercase alphanumeric characters, e.g. `USDC`. Lowercase codes are rejected; short codes are uppercased before storage.
+2. **Soroban contract address** — a 56-character string starting with `C`, e.g. `CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`. This is the identifier the subscription contract actually charges, and it is stored unchanged.
+
+Empty strings, URLs (e.g. `javascript:`, `http://...`), and values containing spaces are rejected. Before checkout confirms, the stored `asset` is compared against the asset the chain returns for the plan.
+
+### Plan metadata `interval` field
+
+The `interval` field on plan metadata stores a **raw ledger count** (a positive
+integer), which is directly comparable to the `u64` `interval` the subscription
+contract stores. A zero interval is rejected.
+
+For convenience the write API also accepts a compact **day label** such as `30d`,
+which is converted to ledgers using the five-second ledger assumption
+(`LEDGERS_PER_DAY = 17_280`, matching the contract's `PERIOD_LEDGERS`):
+`30d` becomes `518400`. The converted ledger count — not the label — is what is
+stored.
+
+Every plan also returns an `intervalLabel` derived from the stored ledgers:
+day-aligned counts render as the compact `Nd` form (e.g. `30d`), while any other
+count is marked explicitly as `N ledgers` so it can never be mistaken for a
+month-length plan.
+
+**Temporary rule (no chain lookup yet):** the metadata service does not yet read
+the plan back from the chain, so it cannot reject a metadata update whose ledger
+count differs from the on-chain plan. Until chain lookup lands, callers must set
+`interval` to the exact ledger count used by `create_plan` on-chain; the derived
+label is authoritative only for display.
 
 ---
 
 ## 6. Request and response conventions
 
-- All request and response bodies are JSON (`Content-Type: application/json`).
-- Timestamps are ISO-8601 UTC strings.
+- All request bodies are JSON (`Content-Type: application/json`).
+- Timestamps are ISO 8601 UTC strings.
 - Monetary amounts are strings to avoid floating-point precision loss.
-- IDs are UUIDs unless otherwise noted.
-- Successful responses return the resource directly (no envelope).
-- Errors use the shared error envelope described in [Error format](#10-error-format).
+- Pagination uses `?limit=&cursor=` query parameters.
 
 ---
 
 ## 7. Rate limiting
 
-Rate limits are enforced per IP (and per user when authenticated). Exceeding a
-limit returns `429 Too Many Requests` with a `Retry-After` header.
-
-| Scope | Limit |
-|-------|-------|
-| Auth endpoints | 5 req / min / IP |
-| General API | 100 req / min / IP |
+Rate limits are applied per IP (and per user where authenticated). Auth endpoints are limited to 5 requests per minute per IP. Exceeding a limit returns `429 Too Many Requests` with a `Retry-After` header.
 
 ---
 
 ## 8. CSRF protection
 
-State-changing requests from browsers must include the CSRF token issued at
-login. Non-browser clients using Bearer tokens are exempt.
+State-changing requests from browsers must include the CSRF token issued by the API. Server-to-server calls using Bearer tokens are exempt.
 
 ---
 
 ## 9. Idempotency
 
-Mutating endpoints accept an `Idempotency-Key` header. Replaying the same key
-returns the original response instead of re-executing the operation.
+Mutating endpoints accept an `Idempotency-Key` header. Replaying a request with the same key returns the original response instead of re-executing the operation.
+
+### Sending `Idempotency-Key` on checkout confirm
+
+`POST /v1/checkout/confirm` **requires** the `Idempotency-Key` header. Use a unique value per checkout attempt (for example, a UUID), and reuse it only when retrying the same request.
+
+```bash
+curl -s -X POST http://localhost:3001/v1/checkout/confirm \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: 5f0c2b1e-9d3a-4c7b-8e2f-1a2b3c4d5e6f" \
+  -d '{"planId": "plan_example_123"}'
+```
+
+| Outcome | When it happens | Response |
+|---------|-----------------|----------|
+| Replay | Same key, same body, after the first request finished | Original response is returned |
+| Conflict | Same key, different body, or the first request is still in flight | `409 Conflict` |
+| Missing header | No `Idempotency-Key` sent | `400 Bad Request` |
+
+For the detailed rules (key scoping, TTL, storage backends, and failure modes), see [`IDEMPOTENCY.md`](./IDEMPOTENCY.md).
 
 ---
 
 ## 10. Error format
 
-All errors are produced by the Nest exception filter and share a single
-envelope. Clients should parse this shape rather than assuming a bare string
-or a framework-specific body.
+Errors follow a consistent shape:
 
 ```json
 {
   "statusCode": 400,
-  "message": "Validation failed",
-  "code": "VALIDATION_ERROR",
-  "correlationId": "0f8fad5b-d9cb-469f-a165-70867728950e"
+  "message": "Human-readable description",
+  "error": "Bad Request"
 }
 ```
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `statusCode` | `number` | HTTP status code, mirrors the response status. |
-| `message` | `string` | Human-readable, safe-to-display summary. Never contains stack traces or internal details. |
-| `code` | `string` | Stable machine-readable error code (e.g. `VALIDATION_ERROR`, `UNAUTHORIZED`). |
-| `correlationId` | `string` | Request correlation id. Surface this to users on fatal errors so support can trace the request. |
-
-### Client parsing notes
-
-- **Non-JSON bodies.** A proxy or gateway may return HTML or an empty body. Treat any body that does not parse as JSON as an unknown error and fall back to the HTTP status.
-- **Network failures.** A request that never reaches the server has no envelope. Synthesize one with a client-side code (e.g. `NETWORK_ERROR`) and no `correlationId`.
-- **Never render raw server output.** Do not display stack traces, SQL, or internal messages. Only show `message` and, on fatal errors, `correlationId`.
 
 ---
 
@@ -342,33 +396,27 @@ or a framework-specific body.
 
 ```bash
 cd backend
-npm test          # unit tests
-npm run test:e2e  # end-to-end tests
+npm test
 ```
 
 ---
 
 ## 12. Adding a new endpoint — checklist
 
-- [ ] Controller method decorated with the appropriate HTTP verb and path.
-- [ ] DTOs validated with `class-validator`.
-- [ ] `@Public()` only when the route is genuinely unauthenticated.
-- [ ] Errors thrown via the shared exception types so the filter emits the standard envelope.
-- [ ] OpenAPI spec regenerated (`npm run openapi:generate`).
-- [ ] Unit and e2e tests added.
+1. Create the controller/service in `backend/src/<area>`.
+2. Register the module in `AppModule`.
+3. Add DTOs with validation decorators.
+4. Add tests in a `.spec.ts` file.
+5. Regenerate `openapi.json` with `npm run openapi:generate`.
 
 ---
 
 ## 13. OpenAPI source of truth
 
-The committed spec at [`backend/openapi.json`](../openapi.json) is generated
-from the running app and drift-tested in CI. Regenerate it whenever routes or
-schemas change.
+The committed spec at [`backend/openapi.json`](../openapi.json) is generated from the running app and drift-tested in CI. Every controller path registered in `AppModule` must either appear in the spec or be explicitly marked internal/excluded.
 
 ---
 
 ## 14. Ledger clock and skew budget
 
-The backend tolerates a bounded clock skew between the API host and the
-Stellar ledger close time. Requests signed outside the skew budget are
-rejected with `code: "CLOCK_SKEW"`.
+The API tolerates a bounded clock skew between the host and the Stellar ledger. Requests whose ledger timestamp falls outside the skew budget are rejected.

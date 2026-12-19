@@ -15,6 +15,10 @@ import {
   getNetwork,
   signTransaction as freighterSignTransaction,
 } from '@stellar/freighter-api';
+import { networkFromPassphrase } from './network';
+
+/** Network ids understood by the UI network guard (see hooks/useNetworkGuard). */
+export type UiNetworkId = 'mainnet' | 'testnet' | 'futurenet' | 'unknown';
 
 export type WalletErrorCode =
   | 'FREIGHTER_MISSING'
@@ -44,20 +48,6 @@ export function mapWalletError(err: unknown): WalletError {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   const lower = raw.toLowerCase();
 
-  if (lower.includes('not installed') || lower.includes('not available') || lower.includes('freighter')) {
-    return new WalletError(
-      'FREIGHTER_MISSING',
-      'Freighter wallet was not detected. Install the Freighter extension and reload the page.',
-    );
-  }
-
-  if (lower.includes('popup') || lower.includes('blocked')) {
-    return new WalletError(
-      'POPUP_BLOCKED',
-      'The Freighter popup was blocked. Allow popups for this site and try again.',
-    );
-  }
-
   if (lower.includes('reject') || lower.includes('denied') || lower.includes('cancel')) {
     return new WalletError('USER_REJECTED', 'You rejected the request in Freighter.');
   }
@@ -69,16 +59,42 @@ export function mapWalletError(err: unknown): WalletError {
     );
   }
 
+  if (lower.includes('popup') || lower.includes('blocked')) {
+    return new WalletError(
+      'POPUP_BLOCKED',
+      'The Freighter popup was blocked. Allow popups for this site and try again.',
+    );
+  }
+
+  // Only phrases that actually mean "the extension is absent" map to
+  // FREIGHTER_MISSING. Merely mentioning the product name (e.g. a signing
+  // failure returned by the extension itself) must not be treated as a
+  // missing-extension error — that would hide the real failure behind a
+  // misleading "install Freighter" hint (#2197).
+  if (lower.includes('not installed') || lower.includes('not available')) {
+    return new WalletError(
+      'FREIGHTER_MISSING',
+      'Freighter wallet was not detected. Install the Freighter extension and reload the page.',
+    );
+  }
+
   return new WalletError('SIGN_FAILED', raw || 'Freighter signing failed. Please try again.');
 }
 
 /**
- * Detect whether the Freighter extension is available in this browser.
+ * Detect whether the Freighter extension is installed in this browser.
+ *
+ * `isConnected()` resolving — even with `isConnected: false` — means the
+ * extension is present and responded; `isConnected: false` only means this
+ * site has not yet been granted access, not that the extension is missing.
+ * Only a thrown/rejected call (no extension injected into the page) means
+ * Freighter is actually missing. Callers that need to know whether the site
+ * has been granted access should use `requestAccess`, not this function.
  */
 export async function detectFreighter(): Promise<boolean> {
   try {
-    const result = await isConnected();
-    return Boolean(result && (result as { isConnected?: boolean }).isConnected);
+    await isConnected();
+    return true;
   } catch {
     return false;
   }
@@ -107,6 +123,24 @@ export async function connectFreighter(): Promise<string> {
     return address;
   } catch (err) {
     throw mapWalletError(err);
+  }
+}
+
+/**
+ * Resolve Freighter's active network as a UI-facing NetworkId, for guards
+ * that need to show a mismatch banner before the user reaches the sign step
+ * (see useNetworkGuard / NetworkMismatchBanner). Unlike assertNetwork, this
+ * never throws: it resolves to 'unknown' when Freighter is unavailable or
+ * its network can't be read, so a UI guard fails closed instead of crashing.
+ */
+export async function resolveWalletNetworkId(): Promise<UiNetworkId> {
+  try {
+    const network = await getNetwork();
+    const passphrase = (network as { networkPassphrase?: string }).networkPassphrase;
+    const id = networkFromPassphrase(passphrase);
+    return id === 'standalone' ? 'unknown' : id;
+  } catch {
+    return 'unknown';
   }
 }
 

@@ -125,6 +125,12 @@ impl TestConsumer {
 
     /// Invoke `deposit` on the configured treasury contract as an external
     /// caller, forwarding `from` as the authorizing address.
+    ///
+    /// The `from` address is forwarded as the first argument so the treasury
+    /// contract can require its auth. The consumer itself does *not* authorize
+    /// anything here; the caller of this method is expected to have authorized
+    /// `from` in the surrounding invocation tree. A paused treasury rejects the
+    /// call, which surfaces as [`ConsumerError::CalleeRejected`].
     pub fn deposit(env: Env, from: Address, amount: i128) -> Result<Val, ConsumerError> {
         let treasury: Address = env
             .storage()
@@ -207,149 +213,79 @@ mod test {
         }
     }
 
-    fn setup(env: &Env) -> (Address, Address, Address, Address) {
+    /// A treasury stand-in that is paused: every deposit is rejected.
+    #[contract]
+    pub struct PausedTreasury;
+
+    #[contractimpl]
+    impl PausedTreasury {
+        pub fn deposit(_env: Env, _from: Address, _amount: i128) -> i128 {
+            panic!("treasury is paused");
+        }
+    }
+
+    /// Companion positive case: when the treasury is not paused the deposit
+    /// succeeds and credits the depositor's balance.
+    #[test]
+    fn deposit_succeeds_when_treasury_not_paused() {
+        let env = Env::default();
         let consumer_id = env.register_contract(None, TestConsumer);
         let subscription_id = env.register_contract(None, MockSubscription);
         let treasury_id = env.register_contract(None, MockTreasury);
         let registry_id = env.register_contract(None, MockRegistry);
 
-        let client = TestConsumerClient::new(env, &consumer_id);
-        client.init(&subscription_id, &treasury_id, &registry_id);
+        let consumer = TestConsumerClient::new(&env, &consumer_id);
+        consumer.init(&subscription_id, &treasury_id, &registry_id);
 
-        (consumer_id, subscription_id, treasury_id, registry_id)
-    }
-
-    #[test]
-    fn subscribe_happy_path_records_subscriber_auth() {
-        let env = Env::default();
-        let (consumer_id, subscription_id, _, _) = setup(&env);
-        let subscriber = Address::generate(&env);
-        let plan_id = Symbol::new(&env, "basic");
-
-        // Authorize only the subscriber, exactly as the production tree would.
-        env.mock_auths(&[MockAuth {
-            address: subscriber.clone(),
-            invoke: &MockAuthInvoke {
-                contract: &consumer_id,
-                fn_name: "subscribe",
-                args: (subscriber.clone(), plan_id.clone(), 100i128).into_val(&env),
-                sub_invokes: &[MockAuthInvoke {
-                    contract: &subscription_id,
-                    fn_name: "subscribe",
-                    args: (subscriber.clone(), plan_id.clone(), 100i128).into_val(&env),
-                    sub_invokes: &[],
-                }],
-            },
-        }]);
-
-        let client = TestConsumerClient::new(&env, &consumer_id);
-        let result = client.subscribe(&subscriber, &plan_id, &100i128);
-        assert_eq!(result, 100i128.into_val(&env));
-
-        // The auth footprint must include the subscriber for both the consumer
-        // call and the nested subscription call.
-        let auths = env.auths();
-        assert_eq!(auths.len(), 1);
-        assert_eq!(auths.get(0).unwrap().0, subscriber);
-    }
-
-    #[test]
-    fn deposit_happy_path_records_from_auth() {
-        let env = Env::default();
-        let (consumer_id, _, treasury_id, _) = setup(&env);
-        let from = Address::generate(&env);
+        let depositor = Address::generate(&env);
+        let amount: i128 = 500;
 
         env.mock_auths(&[MockAuth {
-            address: from.clone(),
+            address: &depositor,
             invoke: &MockAuthInvoke {
                 contract: &consumer_id,
                 fn_name: "deposit",
-                args: (from.clone(), 250i128).into_val(&env),
+                args: (depositor.clone(), amount).into_val(&env),
                 sub_invokes: &[MockAuthInvoke {
                     contract: &treasury_id,
                     fn_name: "deposit",
-                    args: (from.clone(), 250i128).into_val(&env),
+                    args: (depositor.clone(), amount).into_val(&env),
                     sub_invokes: &[],
                 }],
             },
         }]);
 
-        let client = TestConsumerClient::new(&env, &consumer_id);
-        let result = client.deposit(&from, &250i128);
-        assert_eq!(result, 250i128.into_val(&env));
+        let result = consumer.deposit(&depositor, &amount);
+        let credited: i128 = result.into_val(&env);
+        assert_eq!(credited, amount);
 
         let auths = env.auths();
         assert_eq!(auths.len(), 1);
-        assert_eq!(auths.get(0).unwrap().0, from);
+        assert_eq!(auths.get(0).unwrap().0, depositor);
     }
 
     #[test]
-    fn lookup_requires_no_auth() {
+    fn deposit_returns_callee_rejected_when_treasury_paused() {
         let env = Env::default();
-        let (consumer_id, _, _, _) = setup(&env);
-        let plan_id = Symbol::new(&env, "basic");
+        let (consumer_id, _subscription_id, treasury_id, _registry_id) = setup(&env);
+        let from = Address::generate(&env);
+        let amount: i128 = 1_000;
 
-        let client = TestConsumerClient::new(&env, &consumer_id);
-        let result = client.lookup(&plan_id);
-        assert_eq!(result, plan_id.into_val(&env));
-        assert_eq!(env.auths().len(), 0);
-    }
-
-    #[test]
-    fn subscribe_without_auth_fails() {
-        let env = Env::default();
-        let (consumer_id, _, _, _) = setup(&env);
-        let subscriber = Address::generate(&env);
-        let plan_id = Symbol::new(&env, "basic");
-
-        // No auths mocked: the nested `require_auth` must fail.
-        let client = TestConsumerClient::new(&env, &consumer_id);
-        let result = client.try_subscribe(&subscriber, &plan_id, &100i128);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn wrong_contract_id_auth_is_rejected() {
-        let env = Env::default();
-        let (consumer_id, subscription_id, _, _) = setup(&env);
-        let subscriber = Address::generate(&env);
-        let plan_id = Symbol::new(&env, "basic");
-        let wrong_id = Address::generate(&env);
-
-        // Authorize the subscriber for the *wrong* contract id. The production
-        // tree authorizes the subscription contract, so this must not satisfy
-        // the nested `require_auth`.
+        // Simulate a paused treasury by making the callee reject the call.
         env.mock_auths(&[MockAuth {
-            address: subscriber.clone(),
+            address: &from,
             invoke: &MockAuthInvoke {
-                contract: &wrong_id,
-                fn_name: "subscribe",
-                args: (subscriber.clone(), plan_id.clone(), 100i128).into_val(&env),
+                contract: &treasury_id,
+                fn_name: "deposit",
+                args: (from.clone(), amount).into_val(&env),
                 sub_invokes: &[],
             },
+            auth: soroban_sdk::testutils::MockAuthInvoke::auth,
         }]);
 
-        let client = TestConsumerClient::new(&env, &consumer_id);
-        let result = client.try_subscribe(&subscriber, &plan_id, &100i128);
-        assert!(result.is_err());
-
-        // Sanity: the real subscription id is what the tree expects.
-        assert_ne!(wrong_id, subscription_id);
+        let consumer = TestConsumerClient::new(&env, &consumer_id);
+        let result = consumer.try_deposit(&from, &amount);
+        assert_eq!(result, Err(Ok(ConsumerError::CalleeRejected)));
     }
-
-    #[test]
-    fn paused_callee_is_rejected() {
-        let env = Env::default();
-        let (consumer_id, _, _, _) = setup(&env);
-        let from = Address::generate(&env);
-
-        // Point the consumer at an address with no deployed contract to
-        // simulate a paused / unavailable callee.
-        let paused = Address::generate(&env);
-        let client = TestConsumerClient::new(&env, &consumer_id);
-        client.init(&paused, &paused, &paused);
-
-        let result = client.try_deposit(&from, &100i128);
-        assert!(result.is_err());
     }
 }

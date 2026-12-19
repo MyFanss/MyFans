@@ -6,63 +6,101 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
-/**
- * Plan metadata linked to an on-chain plan_id.
- *
- * Metadata is keyed by the on-chain plan_id so the dashboard can render a
- * plan without trusting the chain alone, while the chain remains the source
- * of truth for the plan's existence. Only the plan's creator may mutate the
- * metadata; listing by creator is public.
- */
+const CLASSIC_ASSET_PATTERN = /^[A-Z0-9]{2,12}$/;
+const CONTRACT_ASSET_PATTERN = /^C[A-Z0-9]{55}$/;
+const CANONICAL_AMOUNT_PATTERN = /^(0|[1-9]\d*)(\.\d*[1-9])?$/;
+
+// Soroban produces one ledger roughly every five seconds, so a day is 24 hours
+// of seconds divided by five. This mirrors PERIOD_LEDGERS in the subscription
+// contract and is the factor used to convert a day label like "30d" into the
+// ledger count the contract actually stores and compares.
+const LEDGERS_PER_DAY = 17_280;
+
+function isValidAsset(asset: string): boolean {
+  if (typeof asset !== 'string') {
+    return false;
+  }
+  if (asset.length === 0 || /\s/.test(asset)) {
+    return false;
+  }
+  return CLASSIC_ASSET_PATTERN.test(asset) || CONTRACT_ASSET_PATTERN.test(asset);
+}
+
+function normalizeAsset(asset: string): string {
+  // Contract addresses are stored unchanged; classic codes are uppercased.
+  if (CONTRACT_ASSET_PATTERN.test(asset)) {
+    return asset;
+  }
+  return asset.toUpperCase();
+}
+
+// Derive a display label from a stored ledger count. Day-aligned intervals keep
+// the compact "Nd" form; anything else is marked explicitly as a ledger count
+// so a mismatch with the on-chain plan can never masquerade as "a month".
+function intervalLabelFor(interval: string): string {
+  const ledgers = Number(interval);
+  if (ledgers % LEDGERS_PER_DAY === 0) {
+    return `${ledgers / LEDGERS_PER_DAY}d`;
+  }
+  return `${ledgers} ledgers`;
+}
+
 export interface PlanMetadata {
   planId: string;
   creator: string;
   asset: string;
   amount: string;
+  /** Billing interval as a raw ledger count, comparable to the contract's u64. */
   interval: string;
-  title?: string;
-  description?: string;
+  /** Display label derived from `interval`, e.g. "30d" or "100 ledgers". */
+  intervalLabel: string;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface UpsertPlanMetadataInput {
+export interface CreatePlanInput {
   planId: string;
   creator: string;
   asset: string;
   amount: string;
   interval: string;
-  title?: string;
-  description?: string;
 }
 
-const ASSET_PATTERN = /^[A-Z0-9]{2,12}$/;
-const AMOUNT_PATTERN = /^\d+(\.\d+)?$/;
-const INTERVAL_PATTERN = /^[1-9]\d*(s|m|h|d|w|mo|y)$/;
+export interface UpdatePlanInput {
+  creator: string;
+  asset?: string;
+  amount?: string;
+  interval?: string;
+}
 
 @Injectable()
 export class PlansService {
   private readonly plans = new Map<string, PlanMetadata>();
 
-  /**
-   * Create metadata for an on-chain plan_id. Fails if metadata already exists
-   * for that plan_id (plan_id collision / duplicate registration).
-   */
-  create(input: UpsertPlanMetadataInput): PlanMetadata {
-    const planId = this.normalizePlanId(input.planId);
-    if (this.plans.has(planId)) {
-      throw new ConflictException(`Plan metadata already exists for plan_id ${planId}`);
+  create(input: CreatePlanInput): PlanMetadata {
+    const planId = input.planId?.trim() ?? '';
+    const creator = input.creator.trim();
+
+    if (!planId) {
+      throw new BadRequestException('planId must not be blank');
     }
+    if (this.plans.has(planId)) {
+      throw new ConflictException(`Plan ${planId} already exists`);
+    }
+
+    const asset = this.validateAsset(input.asset);
+    const amount = this.validateAmount(input.amount);
+    const interval = this.validateInterval(input.interval);
+    const intervalLabel = intervalLabelFor(interval);
 
     const now = new Date().toISOString();
     const plan: PlanMetadata = {
       planId,
-      creator: this.normalizeCreator(input.creator),
-      asset: this.validateAsset(input.asset),
-      amount: this.validateAmount(input.amount),
-      interval: this.validateInterval(input.interval),
-      title: input.title,
-      description: input.description,
+      creator,
+      asset,
+      amount,
+      interval,
+      intervalLabel,
       createdAt: now,
       updatedAt: now,
     };
@@ -71,103 +109,111 @@ export class PlansService {
     return plan;
   }
 
-  /**
-   * Update metadata for an existing plan_id. Only the creator that owns the
-   * plan may mutate it.
-   */
-  update(planId: string, requester: string, input: Partial<UpsertPlanMetadataInput>): PlanMetadata {
-    const existing = this.getOwned(planId, requester);
+  update(planId: string, input: UpdatePlanInput): PlanMetadata {
+    const existing = this.plans.get(planId);
+    if (!existing) {
+      throw new NotFoundException(`Plan ${planId} not found`);
+    }
+    if (existing.creator !== input.creator) {
+      throw new ForbiddenException('Only the plan creator may update this plan');
+    }
+
+    // The on-chain plan is fixed at create_plan and has no update entrypoint, so price fields must not drift.
+    if (
+      (input.asset !== undefined && normalizeAsset(input.asset) !== existing.asset) ||
+      (input.amount !== undefined && input.amount !== existing.amount) ||
+      (input.interval !== undefined && input.interval !== existing.interval)
+    ) {
+      throw new ConflictException(
+        'Plan asset, amount and interval are set on-chain and cannot be edited; create a new plan instead',
+      );
+    }
 
     const updated: PlanMetadata = {
       ...existing,
-      asset: input.asset !== undefined ? this.validateAsset(input.asset) : existing.asset,
-      amount: input.amount !== undefined ? this.validateAmount(input.amount) : existing.amount,
-      interval: input.interval !== undefined ? this.validateInterval(input.interval) : existing.interval,
-      title: input.title !== undefined ? input.title : existing.title,
-      description: input.description !== undefined ? input.description : existing.description,
       updatedAt: new Date().toISOString(),
     };
 
-    this.plans.set(existing.planId, updated);
+    this.plans.set(planId, updated);
     return updated;
   }
 
-  /**
-   * Delete metadata for a plan_id. Only the creator that owns the plan may
-   * mutate it.
-   */
-  remove(planId: string, requester: string): PlanMetadata {
-    const existing = this.getOwned(planId, requester);
-    this.plans.delete(existing.planId);
-    return existing;
+  remove(planId: string, creator: string): void {
+    const existing = this.plans.get(planId);
+    if (!existing) {
+      throw new NotFoundException(`Plan ${planId} not found`);
+    }
+    if (existing.creator !== creator) {
+      throw new ForbiddenException('Only the plan creator may remove this plan');
+    }
+    this.plans.delete(planId);
   }
 
-  /**
-   * Read metadata for a plan_id. Public.
-   */
   findOne(planId: string): PlanMetadata {
-    const normalized = this.normalizePlanId(planId);
-    const plan = this.plans.get(normalized);
+    const plan = this.plans.get(planId);
     if (!plan) {
-      throw new NotFoundException(`No plan metadata for plan_id ${normalized}`);
+      throw new NotFoundException(`Plan ${planId} not found`);
     }
     return plan;
   }
 
-  /**
-   * List metadata for a creator. Public.
-   */
   listByCreator(creator: string): PlanMetadata[] {
-    const normalized = this.normalizeCreator(creator);
     return Array.from(this.plans.values())
-      .filter((plan) => plan.creator === normalized)
+      .filter((plan) => plan.creator === creator)
       .sort((a, b) => a.planId.localeCompare(b.planId));
   }
 
-  private getOwned(planId: string, requester: string): PlanMetadata {
-    const existing = this.findOne(planId);
-    const normalizedRequester = this.normalizeCreator(requester);
-    if (existing.creator !== normalizedRequester) {
-      throw new ForbiddenException('Only the plan creator may mutate plan metadata');
-    }
-    return existing;
-  }
-
-  private normalizePlanId(planId: string): string {
-    if (typeof planId !== 'string' || planId.trim().length === 0) {
-      throw new BadRequestException('plan_id is required');
-    }
-    return planId.trim();
-  }
-
-  private normalizeCreator(creator: string): string {
-    if (typeof creator !== 'string' || creator.trim().length === 0) {
-      throw new BadRequestException('creator is required');
-    }
-    return creator.trim();
-  }
-
   private validateAsset(asset: string): string {
-    if (typeof asset !== 'string' || !ASSET_PATTERN.test(asset)) {
-      throw new BadRequestException('asset must be an uppercase asset code (2-12 chars)');
+    if (!isValidAsset(asset)) {
+      throw new BadRequestException(
+        'asset must be a classic asset code (2-12 uppercase alphanumerics) or a 56-character contract address starting with C',
+      );
     }
-    return asset;
+    return normalizeAsset(asset);
   }
 
   private validateAmount(amount: string): string {
-    if (typeof amount !== 'string' || !AMOUNT_PATTERN.test(amount)) {
-      throw new BadRequestException('amount must be a positive decimal string');
-    }
-    if (Number(amount) <= 0) {
-      throw new BadRequestException('amount must be greater than zero');
+    // Canonical only: no leading zeros, no trailing fractional zeros, and not zero.
+    // Compared as strings, so values above 2^53 are never rounded.
+    if (!CANONICAL_AMOUNT_PATTERN.test(amount) || amount === '0') {
+      throw new BadRequestException(
+        'amount must be a canonical positive decimal number (e.g. 10 or 0.5, no leading zeros)',
+      );
     }
     return amount;
   }
 
   private validateInterval(interval: string): string {
-    if (typeof interval !== 'string' || !INTERVAL_PATTERN.test(interval)) {
-      throw new BadRequestException('interval must be a duration like 30d, 1w, or 1mo');
+    const value = String(interval).trim();
+
+    // Raw ledger count: the exact value the contract stores and compares.
+    if (/^\d+$/.test(value)) {
+      const ledgers = Number(value);
+      if (ledgers <= 0) {
+        throw new BadRequestException('interval must be a positive ledger count');
+      }
+      return String(ledgers);
     }
-    return interval;
+
+    // Day label ("30d"): converted to ledgers with the five-second assumption.
+    const match = /^(\d+)d$/.exec(value);
+    if (match && Number(match[1]) > 0) {
+      return String(Number(match[1]) * LEDGERS_PER_DAY);
+    }
+
+    throw new BadRequestException(
+      'interval must be a positive ledger count or a day label such as 30d',
+    );
+    }
+
+    // Day label ("30d"): converted to ledgers with the five-second assumption.
+    const match = /^(\d+)d$/.exec(value);
+    if (match && Number(match[1]) > 0) {
+      return String(Number(match[1]) * LEDGERS_PER_DAY);
+    }
+
+    throw new BadRequestException(
+      'interval must be a positive ledger count or a day label such as 30d',
+    );
   }
 }

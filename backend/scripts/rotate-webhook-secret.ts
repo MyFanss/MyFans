@@ -17,7 +17,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 const BASE = process.env.API_BASE_URL ?? 'http://localhost:3000';
 const [, , command, ...args] = process.argv;
 
-async function post(path: string, body: unknown): Promise<void> {
+export async function post(path: string, body: unknown): Promise<void> {
   const res = await fetch(`${BASE}/v1${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -39,7 +39,7 @@ function sign(secret: string, payload: string): string {
  * Constant-time comparison of two hex signatures.
  * Returns false on length mismatch without leaking timing information.
  */
-function safeEqual(a: string, b: string): boolean {
+export function safeEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.length !== bufB.length) return false;
@@ -53,7 +53,7 @@ function safeEqual(a: string, b: string): boolean {
  * (dual-secret accept window). The signed payload is `${timestamp}.${payload}`
  * so a stale timestamp cannot be replayed against a fresh body.
  */
-function verify(
+export function verify(
   secrets: string[],
   payload: string,
   signature: string,
@@ -119,7 +119,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err: unknown) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
+}
