@@ -620,3 +620,116 @@ mod test {
         assert_eq!(env.events().all().len(), 0);
     }
 }
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+    use soroban_sdk::{testutils::Address as _, testutils::Events, Env, String};
+
+    fn init(env: &Env) -> MyFansTokenClient<'_> {
+        env.mock_all_auths();
+        let contract_id = env.register_contract(None, MyFansToken);
+        let client = MyFansTokenClient::new(env, &contract_id);
+        let admin = Address::generate(env);
+        client.initialize(
+            &admin,
+            &String::from_str(env, "MyFans"),
+            &String::from_str(env, "MF"),
+            &7,
+        );
+        client
+    }
+
+    #[test]
+    fn transfer_moves_exact_amount_from_sender_to_recipient() {
+        let env = Env::default();
+        let client = init(&env);
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+        client.mint(&alice, &100);
+
+        client.transfer(&alice, &bob, &40);
+
+        assert_eq!(client.balance(&alice), 60);
+        assert_eq!(client.balance(&bob), 40);
+        // Transfers conserve supply.
+        assert_eq!(client.total_supply(), 100);
+    }
+
+    #[test]
+    fn transfer_requires_sender_auth() {
+        let env = Env::default();
+        let client = init(&env);
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+        client.mint(&alice, &100);
+
+        client.transfer(&alice, &bob, &1);
+        let auths = env.auths();
+        assert_eq!(auths.len(), 1);
+        assert_eq!(auths[0].0, alice);
+    }
+
+    #[test]
+    fn transfer_emits_single_event_with_from_to_and_amount() {
+        let env = Env::default();
+        let client = init(&env);
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+        client.mint(&alice, &100);
+
+        client.transfer(&alice, &bob, &25);
+        let events = env.events().all();
+        assert_eq!(events.len(), 1);
+        let (_, topics, data) = events.get(0).unwrap();
+        assert_eq!(topics.get(0).unwrap(), TRANSFER_TOPIC.into());
+        assert_eq!(topics.get(1).unwrap(), alice.into());
+        assert_eq!(topics.get(2).unwrap(), bob.into());
+        assert_eq!(data, 25i128.into());
+    }
+
+    #[test]
+    fn transfer_rejects_non_positive_amounts_without_moving_funds() {
+        let env = Env::default();
+        let client = init(&env);
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+        client.mint(&alice, &100);
+
+        for amount in [0i128, -1, i128::MIN] {
+            assert_eq!(
+                client.try_transfer(&alice, &bob, &amount),
+                Err(Ok(TokenError::InvalidAmount))
+            );
+        }
+        assert_eq!(client.balance(&alice), 100);
+        assert_eq!(client.balance(&bob), 0);
+    }
+
+    #[test]
+    fn transfer_on_uninitialized_token_fails() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register_contract(None, MyFansToken);
+        let client = MyFansTokenClient::new(&env, &contract_id);
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+
+        assert_eq!(
+            client.try_transfer(&alice, &bob, &10),
+            Err(Ok(TokenError::NotInitialized))
+        );
+    }
+
+    #[test]
+    fn failed_transfer_emits_no_event() {
+        let env = Env::default();
+        let client = init(&env);
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+        client.mint(&alice, &100);
+
+        let _ = client.try_transfer(&alice, &bob, &0);
+        assert_eq!(env.events().all().len(), 0);
+    }
+}
