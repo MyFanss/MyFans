@@ -619,4 +619,76 @@ mod test {
         assert_eq!(result, Err(Ok(TokenError::InvalidAmount)));
         assert_eq!(env.events().all().len(), 0);
     }
+
+    /// Pins `balance` to its documented behaviour (issue #2404):
+    /// "Return the balance of `account`."
+    mod balance_contract {
+        use super::*;
+        use soroban_sdk::testutils::Address as _;
+
+        fn init(env: &Env) -> MyFansTokenClient<'_> {
+            env.mock_all_auths();
+            let contract_id = env.register_contract(None, MyFansToken);
+            let client = MyFansTokenClient::new(env, &contract_id);
+            let admin = Address::generate(env);
+            client.initialize(
+                &admin,
+                &String::from_str(env, "MyFans"),
+                &String::from_str(env, "MF"),
+                &7,
+            );
+            client
+        }
+
+        #[test]
+        fn balance_of_unknown_account_is_zero() {
+            let env = Env::default();
+            let client = init(&env);
+            assert_eq!(client.balance(&Address::generate(&env)), 0);
+        }
+
+        #[test]
+        fn balance_reflects_the_queried_account_only() {
+            let env = Env::default();
+            let client = init(&env);
+            let alice = Address::generate(&env);
+            let bob = Address::generate(&env);
+
+            client.mint(&alice, &1_000);
+            client.mint(&bob, &250);
+
+            assert_eq!(client.balance(&alice), 1_000);
+            assert_eq!(client.balance(&bob), 250);
+            assert_eq!(client.balance(&alice) + client.balance(&bob), client.total_supply());
+        }
+
+        #[test]
+        fn balance_tracks_transfers_between_accounts() {
+            let env = Env::default();
+            let client = init(&env);
+            let alice = Address::generate(&env);
+            let bob = Address::generate(&env);
+
+            client.mint(&alice, &1_000);
+            client.transfer(&alice, &bob, &400);
+
+            assert_eq!(client.balance(&alice), 600);
+            assert_eq!(client.balance(&bob), 400);
+        }
+
+        #[test]
+        fn balance_is_unchanged_by_a_rejected_transfer() {
+            let env = Env::default();
+            let client = init(&env);
+            let alice = Address::generate(&env);
+            let bob = Address::generate(&env);
+
+            client.mint(&alice, &100);
+            assert!(client.try_transfer(&alice, &bob, &0).is_err());
+            assert!(client.try_transfer(&alice, &bob, &-5).is_err());
+
+            assert_eq!(client.balance(&alice), 100);
+            assert_eq!(client.balance(&bob), 0);
+        }
+    }
 }

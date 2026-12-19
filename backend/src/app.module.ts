@@ -25,6 +25,9 @@ import { CsrfMiddleware } from './common/middleware/csrf.middleware';
 import { CorrelationExceptionFilter } from './common/filters/correlation-exception.filter';
 import { RequestContextService } from './common/services/request-context.service';
 import { NetworkConfigModule } from './config/network-config.module';
+import { parseCorsOrigins } from './common/cors-origins';
+
+export { parseCorsOrigins };
 
 /**
  * Routes where idempotency protection is enforced.
@@ -95,22 +98,6 @@ const THROTTLER_TIERS = [
 ];
 
 const redisUrl = process.env.REDIS_URL;
-
-/**
- * Parse the CORS origin allowlist from the environment.
- *
- * `CORS_ORIGINS` is a comma-separated list of exact origins (scheme + host +
- * optional port), e.g. `https://app.example.com,https://staging.example.com`.
- * Preview deploys can append their own origin without code changes. A single
- * `*` entry is preserved so the boot guard below can reject the unsafe
- * wildcard-with-credentials combination in production.
- */
-function parseCorsOrigins(): string[] {
-  return (process.env.CORS_ORIGINS ?? '')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter((origin) => origin.length > 0);
-}
 
 const corsOrigins = parseCorsOrigins();
 const corsCredentials =
