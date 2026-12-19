@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  disconnectWalletConnect,
   getWalletConnectConfig,
   isWalletConnectComingSoon,
   isWalletConnectEnabled,
@@ -147,5 +148,62 @@ describe('signWithWalletConnect', () => {
     const result = await signWithWalletConnect('AAAA');
 
     expect(result).toBeNull();
+  });
+});
+
+/**
+ * #2362: disconnectWalletConnect is documented to disconnect an existing
+ * WalletConnect session and to be a no-op when the feature is disabled.
+ * These tests pin that contract.
+ */
+describe('disconnectWalletConnect', () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    vi.resetModules();
+    process.env = { ...originalEnv };
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    vi.doUnmock('@walletconnect/sign-client');
+    vi.resetModules();
+  });
+
+  it('disconnects an existing WalletConnect session when enabled', async () => {
+    process.env[WALLETCONNECT_ENABLED_FLAG] = 'true';
+    process.env[WALLETCONNECT_PROJECT_ID_ENV] = 'proj-123';
+
+    const disconnect = vi.fn().mockResolvedValue(undefined);
+    const fakeClient = {
+      session: { getAll: vi.fn().mockReturnValue([{ topic: 'topic-1' }]) },
+      disconnect,
+    };
+    vi.doMock('@walletconnect/sign-client', () => ({
+      default: { init: vi.fn().mockResolvedValue(fakeClient) },
+    }));
+
+    const { disconnectWalletConnect } = await import('./walletconnect');
+    await disconnectWalletConnect();
+
+    expect(disconnect).toHaveBeenCalledWith({
+      topic: 'topic-1',
+      reason: { code: 6000, message: 'User disconnected' },
+    });
+  });
+
+  it('is a no-op when the feature is disabled', async () => {
+    delete process.env[WALLETCONNECT_ENABLED_FLAG];
+    delete process.env[WALLETCONNECT_PROJECT_ID_ENV];
+
+    const init = vi.fn();
+    vi.doMock('@walletconnect/sign-client', () => ({
+      default: { init },
+    }));
+
+    const { disconnectWalletConnect } = await import('./walletconnect');
+    await expect(disconnectWalletConnect()).resolves.toBeUndefined();
+
+    expect(init).not.toHaveBeenCalled();
   });
 });
