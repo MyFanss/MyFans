@@ -4,6 +4,7 @@ import {
   PENDING_STUCK_TIMEOUT_MS,
   fetchPendingItems,
   isPendingApiAvailable,
+  normalize,
   type PendingItem,
 } from './pending';
 
@@ -30,6 +31,33 @@ describe('isPendingApiAvailable', () => {
     vi.stubEnv('VITE_PENDING_API_URL', '');
     vi.stubEnv('MODE', 'production');
     expect(isPendingApiAvailable()).toBe(false);
+  });
+});
+
+describe('normalize', () => {
+  it('does not fabricate a txHash when the backend omits it', () => {
+    const item = normalize({
+      id: 'p-1',
+      kind: 'transaction',
+      status: 'confirming',
+      createdAt: new Date().toISOString(),
+      label: 'Checkout #1234',
+    });
+
+    expect(item).not.toBeNull();
+    expect(item?.txHash).toBeUndefined();
+  });
+
+  it('preserves a txHash provided by the backend', () => {
+    const item = normalize({
+      id: 'p-1',
+      kind: 'transaction',
+      status: 'confirming',
+      createdAt: new Date().toISOString(),
+      txHash: '0xabc123',
+    });
+
+    expect(item?.txHash).toBe('0xabc123');
   });
 });
 

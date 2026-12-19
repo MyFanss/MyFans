@@ -49,12 +49,6 @@ export function NetworkMismatchBanner(
 
   const actualLabel = isUnknown ? 'unknown / unreachable' : actualNetwork;
 
-  if (!mismatch) {
-    return null;
-  }
-
-  const actualLabel = unreachable || actual === 'unknown' ? 'unknown / unreachable' : actual;
-
   return (
     <div
       role="alert"
@@ -74,7 +68,7 @@ export function NetworkMismatchBanner(
       }}
     >
       <strong>Wrong network.</strong>{' '}
-      Expected <code>{expected}</code> but wallet is on{' '}
+      Expected <code>{expectedNetwork}</code> but wallet is on{' '}
       <code>{actualLabel}</code>. Mutating actions are blocked until the
       network matches.
     </div>
