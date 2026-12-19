@@ -110,6 +110,32 @@ describe('canTransition', () => {
   });
 });
 
+describe('canTransition idempotent re-confirmation', () => {
+  it('allows CONFIRMED -> CONFIRMED even though it is not a table edge', () => {
+    expect(SUBSCRIPTION_TRANSITIONS[SubscriptionStatus.CONFIRMED]).not.toContain(
+      SubscriptionStatus.CONFIRMED,
+    );
+    expect(canTransition(SubscriptionStatus.CONFIRMED, SubscriptionStatus.CONFIRMED)).toBe(true);
+  });
+
+  it('tolerates repeated duplicate confirmations (on-chain redelivery / user refresh)', () => {
+    let status = SubscriptionStatus.SUBMITTED;
+    for (let i = 0; i < 3; i++) {
+      expect(canTransition(status, SubscriptionStatus.CONFIRMED)).toBe(true);
+      status = SubscriptionStatus.CONFIRMED;
+    }
+    expect(canTransition(status, SubscriptionStatus.ACTIVE)).toBe(true);
+  });
+
+  it('does not let a duplicate confirmation resurrect a terminal or already-active subscription', () => {
+    expect(canTransition(SubscriptionStatus.ACTIVE, SubscriptionStatus.CONFIRMED)).toBe(false);
+    expect(canTransition(SubscriptionStatus.FAILED, SubscriptionStatus.CONFIRMED)).toBe(false);
+    expect(canTransition(SubscriptionStatus.CANCELLED, SubscriptionStatus.CONFIRMED)).toBe(false);
+    expect(canTransition(SubscriptionStatus.EXPIRED, SubscriptionStatus.CONFIRMED)).toBe(false);
+    expect(canTransition(SubscriptionStatus.CREATED, SubscriptionStatus.CONFIRMED)).toBe(false);
+  });
+});
+
 describe('hasActiveAccess', () => {
   const now = new Date('2025-01-01T00:00:00Z');
   const past = new Date('2024-12-31T23:59:59Z');

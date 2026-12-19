@@ -1,5 +1,6 @@
 import {
   backoffDelay,
+  checkStagingParity,
   envInt,
   resolveRpcUrl,
   retryRead,
@@ -137,5 +138,76 @@ describe('resolveRpcUrl / useMockRpc', () => {
     process.env.SOROBAN_RPC_URL = 'https://live.example/rpc';
     expect(useMockRpc()).toBe(false);
     expect(resolveRpcUrl()).toBe('https://live.example/rpc');
+  });
+});
+
+describe('checkStagingParity', () => {
+  const validEnv = (): NodeJS.ProcessEnv => ({
+    NEXT_PUBLIC_STELLAR_NETWORK: 'futurenet',
+    NEXT_PUBLIC_SOROBAN_RPC_URL: 'https://rpc-futurenet.example.net',
+    NEXT_PUBLIC_MYFANS_CONTRACT_ID: 'CMYFANS',
+    NEXT_PUBLIC_MYFANS_TOKEN_CONTRACT_ID: 'CTOKEN',
+  });
+
+  it('returns an empty list when parity holds', () => {
+    expect(checkStagingParity(validEnv())).toEqual([]);
+    expect(
+      checkStagingParity({
+        ...validEnv(),
+        NEXT_PUBLIC_STELLAR_NETWORK: 'local',
+        NEXT_PUBLIC_SOROBAN_RPC_URL: 'http://localhost:8000/soroban/rpc',
+      }),
+    ).toEqual([]);
+  });
+
+  it('reports every missing or blank required NEXT_PUBLIC_* key', () => {
+    const problems = checkStagingParity({});
+    expect(problems).toEqual(
+      expect.arrayContaining([
+        'Missing or empty required env var: NEXT_PUBLIC_STELLAR_NETWORK',
+        'Missing or empty required env var: NEXT_PUBLIC_SOROBAN_RPC_URL',
+        'Missing or empty required env var: NEXT_PUBLIC_MYFANS_CONTRACT_ID',
+        'Missing or empty required env var: NEXT_PUBLIC_MYFANS_TOKEN_CONTRACT_ID',
+        'Missing or empty contract id: NEXT_PUBLIC_MYFANS_CONTRACT_ID',
+        'Missing or empty contract id: NEXT_PUBLIC_MYFANS_TOKEN_CONTRACT_ID',
+      ]),
+    );
+
+    const blank = checkStagingParity({ ...validEnv(), NEXT_PUBLIC_MYFANS_CONTRACT_ID: '   ' });
+    expect(blank).toContain('Missing or empty required env var: NEXT_PUBLIC_MYFANS_CONTRACT_ID');
+    expect(blank).toContain('Missing or empty contract id: NEXT_PUBLIC_MYFANS_CONTRACT_ID');
+  });
+
+  it('reports an unknown network', () => {
+    const problems = checkStagingParity({ ...validEnv(), NEXT_PUBLIC_STELLAR_NETWORK: 'devnet' });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/Unknown NEXT_PUBLIC_STELLAR_NETWORK "devnet"/);
+  });
+
+  it('reports a network/RPC mismatch and an explicit cross-network mix', () => {
+    const problems = checkStagingParity({
+      ...validEnv(),
+      NEXT_PUBLIC_STELLAR_NETWORK: 'futurenet',
+      NEXT_PUBLIC_SOROBAN_RPC_URL: 'http://localhost:8000',
+    });
+    expect(problems.some((p) => p.startsWith('Network/RPC mismatch'))).toBe(true);
+    expect(problems.some((p) => p.includes('looks like local'))).toBe(true);
+  });
+
+  it('normalises network case/whitespace and defaults to process.env', () => {
+    expect(
+      checkStagingParity({ ...validEnv(), NEXT_PUBLIC_STELLAR_NETWORK: '  FutureNet ' }),
+    ).toEqual([]);
+
+    const saved = { ...process.env };
+    try {
+      Object.assign(process.env, validEnv());
+      expect(checkStagingParity()).toEqual([]);
+    } finally {
+      for (const key of Object.keys(validEnv())) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    }
   });
 });

@@ -54,7 +54,7 @@ interface Span {
  * Minimal span emitter. Kept dependency-free and swappable for an OTel
  * exporter; only non-PII attributes (correlation id, route, outcome) are set.
  */
-function startSpan(name: string): Span {
+export function startSpan(name: string): Span {
   if (!TRACING_ENABLED) {
     return { end: () => undefined, setAttribute: () => undefined };
   }
