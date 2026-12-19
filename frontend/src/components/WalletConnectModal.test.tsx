@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import WalletConnectModal from './WalletConnectModal';
+import WalletConnectModal, { getFreighter } from './WalletConnectModal';
 
 const NETWORK_PASSPHRASE = 'Test SDF Network ; September 2015';
 const OTHER_PASSPHRASE = 'Public Global Stellar Network ; September 2015';
@@ -36,6 +36,11 @@ describe('WalletConnectModal', () => {
 
   afterEach(() => {
     delete (window as unknown as { freighter?: unknown }).freighter;
+  });
+
+  it('getFreighter returns the human label for the configured network', () => {
+    expect(getFreighter(NETWORK_PASSPHRASE)).toBe('Testnet');
+    expect(getFreighter(OTHER_PASSPHRASE)).toBe('Public');
   });
 
   it('shows a clear unsupported-wallet message for the Lobstr path without calling requestAccess', async () => {
