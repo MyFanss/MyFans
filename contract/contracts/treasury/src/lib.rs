@@ -388,3 +388,83 @@ mod test {
         assert_eq!(client.balance(&recipient), 5);
     }
 }
+
+#[cfg(test)]
+mod balance_contract_tests {
+    //! Documented contract of `balance`: "Returns the current balance for an
+    //! address." Unknown addresses read as zero; the value tracks deposits and
+    //! withdrawals and is unchanged by failed operations.
+    use super::*;
+    use soroban_sdk::testutils::Address as _;
+    use soroban_sdk::token::StellarAssetClient;
+
+    fn setup() -> (Env, TreasuryContractClient<'static>, Address) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register_contract(None, TreasuryContract);
+        let client = TreasuryContractClient::new(&env, &contract_id);
+        let admin = Address::generate(&env);
+        let token = env
+            .register_stellar_asset_contract_v2(admin.clone())
+            .address();
+        client.initialize(&admin, &token);
+        (env, client, token)
+    }
+
+    fn fund(env: &Env, token: &Address, to: &Address, amount: i128) {
+        StellarAssetClient::new(env, token).mint(to, &amount);
+    }
+
+    #[test]
+    fn balance_is_zero_for_unknown_address() {
+        let (env, client, _token) = setup();
+        assert_eq!(client.balance(&Address::generate(&env)), 0);
+    }
+
+    #[test]
+    fn balance_tracks_deposits_per_address() {
+        let (env, client, token) = setup();
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+        fund(&env, &token, &alice, 1_000);
+        fund(&env, &token, &bob, 1_000);
+
+        client.deposit(&alice, &300);
+        assert_eq!(client.balance(&alice), 300);
+        client.deposit(&alice, &200);
+        assert_eq!(client.balance(&alice), 500);
+        client.deposit(&bob, &50);
+
+        assert_eq!(client.balance(&alice), 500);
+        assert_eq!(client.balance(&bob), 50);
+    }
+
+    #[test]
+    fn balance_reflects_withdrawals() {
+        let (env, client, token) = setup();
+        let alice = Address::generate(&env);
+        fund(&env, &token, &alice, 1_000);
+        client.deposit(&alice, &400);
+
+        client.withdraw(&alice, &150);
+        assert_eq!(client.balance(&alice), 250);
+    }
+
+    #[test]
+    fn balance_unchanged_by_failed_operations() {
+        let (env, client, token) = setup();
+        let alice = Address::generate(&env);
+        fund(&env, &token, &alice, 1_000);
+        client.deposit(&alice, &100);
+
+        assert_eq!(
+            client.try_deposit(&alice, &0),
+            Err(Ok(TreasuryError::InvalidAmount))
+        );
+        assert_eq!(
+            client.try_withdraw(&alice, &101),
+            Err(Ok(TreasuryError::InsufficientBalance))
+        );
+        assert_eq!(client.balance(&alice), 100);
+    }
+}
