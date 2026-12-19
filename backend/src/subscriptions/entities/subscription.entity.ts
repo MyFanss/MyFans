@@ -45,6 +45,12 @@ export function canTransition(from: SubscriptionStatus, to: SubscriptionStatus):
   return SUBSCRIPTION_TRANSITIONS[from].includes(to);
 }
 
+/**
+ * Returns true when a SUBMITTED subscription has passed its submitExpiresAt
+ * deadline and should transition to FAILED. The predicate is pure and
+ * injectable via the `now` parameter so that callers can supply a
+ * deterministic clock in tests or scheduled jobs.
+ */
 export function isSubmissionExpired(
   sub: { status: SubscriptionStatus; submitExpiresAt: Date | null },
   now: Date = new Date(),
