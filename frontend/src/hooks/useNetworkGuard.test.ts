@@ -1,6 +1,23 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { useNetworkGuard, type NetworkId } from './useNetworkGuard';
+import { normalizeNetwork, useNetworkGuard, type NetworkId } from './useNetworkGuard';
+
+describe('normalizeNetwork', () => {
+  it('resolves the actual network from the wallet/RPC', async () => {
+    const resolveActual = vi.fn<() => Promise<NetworkId>>().mockResolvedValue('mainnet');
+
+    await expect(normalizeNetwork(resolveActual)).resolves.toBe('mainnet');
+    expect(resolveActual).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves to unknown when the network cannot be determined', async () => {
+    const resolveActual = vi
+      .fn<() => Promise<NetworkId>>()
+      .mockRejectedValue(new Error('RPC unreachable'));
+
+    await expect(normalizeNetwork(resolveActual)).resolves.toBe('unknown');
+  });
+});
 
 describe('useNetworkGuard', () => {
   it('allows mutating calls when the actual network matches the expected one', async () => {
