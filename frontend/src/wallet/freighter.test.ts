@@ -25,6 +25,51 @@ describe('freighter network guard', () => {
     requestAccessMock.mockReset();
   });
 
+  describe('detectFreighter (#2364)', () => {
+    it('resolves true when the Freighter extension is available in this browser', async () => {
+      isConnectedMock.mockResolvedValue({ isConnected: true });
+
+      await expect(detectFreighter()).resolves.toBe(true);
+      expect(isConnectedMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('resolves false when the Freighter extension is not available', async () => {
+      isConnectedMock.mockRejectedValue(new Error('freighterApi is not defined'));
+
+      await expect(detectFreighter()).resolves.toBe(false);
+    });
+  });
+
+  describe('connectFreighter (#2365)', () => {
+    it('calls requestAccess and returns the active public key', async () => {
+      isConnectedMock.mockResolvedValue({ isConnected: true });
+      requestAccessMock.mockResolvedValue({ address: 'GACTIVE...' });
+
+      await expect(connectFreighter()).resolves.toBe('GACTIVE...');
+      expect(requestAccessMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('throws a user-readable WalletError when Freighter is missing', async () => {
+      isConnectedMock.mockRejectedValue(new Error('freighterApi is not defined'));
+
+      await expect(connectFreighter()).rejects.toBeInstanceOf(WalletError);
+      await expect(connectFreighter()).rejects.toMatchObject({
+        code: 'FREIGHTER_MISSING',
+      });
+      expect(requestAccessMock).not.toHaveBeenCalled();
+    });
+
+    it('throws a user-readable WalletError when the user rejects the connection', async () => {
+      isConnectedMock.mockResolvedValue({ isConnected: true });
+      requestAccessMock.mockRejectedValue(new Error('User rejected the request'));
+
+      await expect(connectFreighter()).rejects.toBeInstanceOf(WalletError);
+      await expect(connectFreighter()).rejects.toMatchObject({
+        code: 'USER_REJECTED',
+      });
+    });
+  });
+
   describe('detectFreighter / connectFreighter', () => {
     it('calls requestAccess when isConnected resolves false (extension installed, not yet approved)', async () => {
       // The extension object exists and responds, it just reports that this
@@ -188,4 +233,5 @@ describe('freighter network guard', () => {
       expect(err.message).not.toMatch(/install/i);
     });
   });
+
 });

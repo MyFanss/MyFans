@@ -77,7 +77,7 @@ function isStuck(createdAt: string, now: number = Date.now()): boolean {
  * We deliberately do not generate a `txHash` when the backend omits it — a
  * fabricated hash would be worse than showing none.
  */
-function normalize(raw: Partial<PendingItem> & { id: string; createdAt: string }): PendingItem {
+export function normalize(raw: Partial<PendingItem> & { id: string; createdAt: string }): PendingItem {
   const stuck = isStuck(raw.createdAt);
   const status: PendingStatus = stuck ? "stuck" : raw.status === "confirming" ? "confirming" : "pending";
   return {
