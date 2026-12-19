@@ -30,7 +30,7 @@ export class CsrfUnavailableError extends Error {
  * non-OK response, or returns no token — it never returns an empty string,
  * so callers can't mistake a failure for a valid (empty) token.
  */
-async function fetchCsrfToken(): Promise<string> {
+export async function fetchCsrfToken(): Promise<string> {
   let res: Response;
   try {
     res = await fetch('/api/v1/csrf/token', {
@@ -60,7 +60,7 @@ async function getCsrfToken(): Promise<string> {
 }
 
 /** Invalidate the cached CSRF token (e.g. after a 403 CSRF failure). */
-function invalidateCsrfToken(): void {
+export function invalidateCsrfToken(): void {
   _csrfToken = null;
 }
 
