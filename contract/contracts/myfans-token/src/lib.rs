@@ -462,7 +462,7 @@ mod test {
         let to = Address::generate(&env);
 
         client.mint(&from, &100);
-        client.approve(&from, &spender, &60);
+        client.approve(&from, &spender, &60, &1_000);
 
         client.transfer_from(&spender, &from, &to, &40);
 
@@ -480,7 +480,7 @@ mod test {
         let to = Address::generate(&env);
 
         client.mint(&from, &100);
-        client.approve(&from, &spender, &50);
+        client.approve(&from, &spender, &50, &1_000);
 
         // Advance the ledger past the allowance expiration.
         env.ledger().set_sequence_number(env.ledger().sequence() + 1_000_000);
@@ -499,7 +499,7 @@ mod test {
         let to = Address::generate(&env);
 
         client.mint(&from, &100);
-        client.approve(&from, &spender, &10);
+        client.approve(&from, &spender, &10, &1_000);
 
         let result = client.try_transfer_from(&spender, &from, &to, &20);
         assert!(result.is_err());
@@ -691,6 +691,55 @@ mod test {
             assert_eq!(client.balance(&alice), 100);
             assert_eq!(client.balance(&bob), 0);
         }
+    }
+
+    /// `approve` is documented as approving `spender` to spend `amount` on behalf
+    /// of `from`. Pin that the approved amount is readable through `allowance`
+    /// for that exact (from, spender) pair and no other.
+    #[test]
+    fn approve_sets_allowance_for_from_and_spender() {
+        let (env, client, _admin) = setup_initialized();
+        let from = Address::generate(&env);
+        let spender = Address::generate(&env);
+        let other = Address::generate(&env);
+
+        client.approve(&from, &spender, &50, &1_000);
+
+        assert_eq!(client.allowance(&from, &spender), 50);
+        assert_eq!(client.allowance(&from, &other), 0);
+    }
+
+    /// `allowance` is documented as the remaining allowance. After a partial
+    /// `transfer_from`, it must report exactly the unspent remainder.
+    #[test]
+    fn allowance_reports_remaining_after_partial_spend() {
+        let (env, client, _admin) = setup_initialized();
+        let from = Address::generate(&env);
+        let spender = Address::generate(&env);
+        let to = Address::generate(&env);
+
+        client.mint(&from, &100);
+        client.approve(&from, &spender, &60, &1_000);
+
+        client.transfer_from(&spender, &from, &to, &25);
+
+        assert_eq!(client.allowance(&from, &spender), 35);
+    }
+
+    /// Once the remaining allowance is fully spent, `allowance` reports 0.
+    #[test]
+    fn allowance_is_zero_once_fully_spent() {
+        let (env, client, _admin) = setup_initialized();
+        let from = Address::generate(&env);
+        let spender = Address::generate(&env);
+        let to = Address::generate(&env);
+
+        client.mint(&from, &100);
+        client.approve(&from, &spender, &30, &1_000);
+
+        client.transfer_from(&spender, &from, &to, &30);
+
+        assert_eq!(client.allowance(&from, &spender), 0);
     }
 }
 
