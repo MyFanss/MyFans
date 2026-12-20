@@ -185,9 +185,13 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`[mock-stellar-rpc] listening on http://127.0.0.1:${PORT}`);
-});
+if (require.main === module) {
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`[mock-stellar-rpc] listening on http://127.0.0.1:${PORT}`);
+  });
 
-process.on('SIGTERM', () => server.close());
-process.on('SIGINT', () => server.close());
+  process.on('SIGTERM', () => server.close());
+  process.on('SIGINT', () => server.close());
+}
+
+module.exports = { parseList };
