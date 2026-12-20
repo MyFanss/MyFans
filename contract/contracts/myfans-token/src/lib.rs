@@ -900,3 +900,95 @@ mod total_supply_contract_tests {
         assert_eq!(env.events().all().len(), 0);
     }
 }
+
+/// Pins `burn` to its documented behaviour (issue #2402):
+/// "Burn `amount` tokens from `from`."
+#[cfg(test)]
+mod burn_tests {
+    use super::*;
+    use soroban_sdk::{testutils::Address as _, Env, String};
+
+    fn init(env: &Env) -> MyFansTokenClient<'_> {
+        env.mock_all_auths();
+        let contract_id = env.register_contract(None, MyFansToken);
+        let client = MyFansTokenClient::new(env, &contract_id);
+        let admin = Address::generate(env);
+        client.initialize(
+            &admin,
+            &String::from_str(env, "MyFans"),
+            &String::from_str(env, "MF"),
+            &7,
+        );
+        client
+    }
+
+    #[test]
+    fn burn_removes_exact_amount_from_holder_and_supply() {
+        let env = Env::default();
+        let client = init(&env);
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+        client.mint(&alice, &1_000);
+        client.mint(&bob, &300);
+
+        client.burn(&alice, &250);
+
+        assert_eq!(client.balance(&alice), 750);
+        assert_eq!(client.balance(&bob), 300);
+        assert_eq!(client.total_supply(), 1_050);
+    }
+
+    #[test]
+    fn burn_entire_balance_leaves_zero() {
+        let env = Env::default();
+        let client = init(&env);
+        let alice = Address::generate(&env);
+        client.mint(&alice, &500);
+
+        client.burn(&alice, &500);
+
+        assert_eq!(client.balance(&alice), 0);
+        assert_eq!(client.total_supply(), 0);
+    }
+
+    #[test]
+    fn burn_requires_authorization_from_holder() {
+        let env = Env::default();
+        let client = init(&env);
+        let alice = Address::generate(&env);
+        client.mint(&alice, &100);
+
+        client.burn(&alice, &40);
+
+        let auths = env.auths();
+        assert_eq!(auths.len(), 1);
+        assert_eq!(auths[0].0, alice);
+    }
+
+    #[test]
+    fn burn_more_than_balance_fails_without_state_change() {
+        let env = Env::default();
+        let client = init(&env);
+        let alice = Address::generate(&env);
+        client.mint(&alice, &100);
+
+        assert!(client.try_burn(&alice, &101).is_err());
+
+        assert_eq!(client.balance(&alice), 100);
+        assert_eq!(client.total_supply(), 100);
+    }
+
+    #[test]
+    fn burn_non_positive_amount_fails_without_state_change() {
+        let env = Env::default();
+        let client = init(&env);
+        let alice = Address::generate(&env);
+        client.mint(&alice, &100);
+
+        assert!(client.try_burn(&alice, &0).is_err());
+        assert!(client.try_burn(&alice, &-5).is_err());
+
+        assert_eq!(client.balance(&alice), 100);
+        assert_eq!(client.total_supply(), 100);
+    }
+}
