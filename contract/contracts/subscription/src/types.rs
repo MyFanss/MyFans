@@ -312,6 +312,20 @@ mod tests {
         assert_eq!(topics::fee_updated(), symbol_short!("fee"));
     }
 
+    /// `init` is documented as the frozen `init` event topic. Pin the symbol so
+    /// the backend poller's filter and the CI fixture cannot drift.
+    #[test]
+    fn init_topic_is_init() {
+        assert_eq!(topics::init(), symbol_short!("init"));
+    }
+
+    /// `plan_created` is documented as the event topic emitted by `create_plan`.
+    /// Pin the frozen `plan` symbol.
+    #[test]
+    fn plan_created_topic_is_plan() {
+        assert_eq!(topics::plan_created(), symbol_short!("plan"));
+    }
+
     /// The `FeeUpdatedEvent` body carries the new fee and recipient, matching
     /// the documented admin fee setter emission.
     #[test]
